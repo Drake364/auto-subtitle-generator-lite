@@ -7,11 +7,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.net.Uri;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.ResultReceiver;
 import androidx.annotation.NonNull;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
@@ -23,19 +21,12 @@ import com.serhat.autosub.core.DebugLog;
 import com.serhat.autosub.core.NotificationHelper;
 import com.serhat.autosub.exports.ExportRecord;
 import com.serhat.autosub.exports.ExportStore;
-import com.serhat.autosub.models.GemmaModelManager;
 import com.serhat.autosub.models.VoskModelInfo;
 import com.serhat.autosub.models.VoskModelManager;
 import com.serhat.autosub.queue.QueueItem;
 import com.serhat.autosub.queue.QueueStore;
 import com.serhat.autosub.service.AutoSubTaskService;
 import com.serhat.autosub.service.AutoSubTaskState;
-import com.serhat.autosub.service.ModelLoadProbeService;
-import com.serhat.autosub.shorts.PhraseMontageMatcher;
-import com.serhat.autosub.shorts.ShortsCandidate;
-import com.serhat.autosub.shorts.ShortsLlmEngineFactory;
-import com.serhat.autosub.shorts.ShortsProject;
-import com.serhat.autosub.shorts.ShortsProjectStore;
 import com.serhat.autosub.subtitles.SubtitleGenerator;
 import com.serhat.autosub.subtitles.WordTiming;
 
@@ -59,19 +50,10 @@ public class MainViewModel extends AndroidViewModel {
         boolean isVertical(Uri uri);
     }
 
-    public interface ProbeCallback {
-        void onProbeStarted();
-        void onProbeFinished();
-        void onProbeSuccess();
-        void onProbeError(String error);
-    }
-
     private final VoskModelManager modelManager;
     private final SubtitleGenerator subtitleGenerator;
     private final QueueStore queueStore;
     private final ExportStore exportStore;
-    private final GemmaModelManager gemmaModelManager;
-    private final ShortsProjectStore shortsProjectStore;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private static final String PREFS_SETTINGS = "autosub_settings";
@@ -94,7 +76,6 @@ public class MainViewModel extends AndroidViewModel {
     private static final String KEY_SHORTS_SMOOTH_AUTO_FRAMING = "shorts_smooth_auto_framing";
     private final android.content.SharedPreferences settingsPrefs;
 
-    // --- State LiveData ---
     private final MutableLiveData<Boolean> modelReady = new MutableLiveData<>(false);
     private final MutableLiveData<VoskModelInfo> selectedModelInfo = new MutableLiveData<>();
     private final MutableLiveData<String> modelStatusText = new MutableLiveData<>("");
@@ -106,11 +87,7 @@ public class MainViewModel extends AndroidViewModel {
     private final MutableLiveData<String> activeDownloadEtaText = new MutableLiveData<>("");
     private final MutableLiveData<Boolean> activeDownloadPaused = new MutableLiveData<>(false);
     private final MutableLiveData<List<String>> queuedDownloadModelIds = new MutableLiveData<>(new ArrayList<>());
-    private final MutableLiveData<Boolean> gemmaInstalled = new MutableLiveData<>(false);
-    private final MutableLiveData<Boolean> gemmaDownloading = new MutableLiveData<>(false);
-    private final MutableLiveData<Integer> gemmaDownloadProgress = new MutableLiveData<>(0);
-    private final MutableLiveData<String> gemmaDownloadStatus = new MutableLiveData<>("");
-    private final MutableLiveData<Boolean> gemmaDownloadPaused = new MutableLiveData<>(false);
+
     private final List<VoskModelInfo> downloadQueue = new ArrayList<>();
 
     private final MutableLiveData<List<QueueItem>> queueItems = new MutableLiveData<>(new ArrayList<>());
@@ -127,7 +104,6 @@ public class MainViewModel extends AndroidViewModel {
     private final MutableLiveData<Float> subtitleCaptionY = new MutableLiveData<>(0.88f);
     private final MutableLiveData<Float> subtitleCaptionScale = new MutableLiveData<>(1f);
 
-    // --- Settings States ---
     private final MutableLiveData<String> batchFormat = new MutableLiveData<>("srt");
     private final MutableLiveData<Integer> subtitleMaxWords = new MutableLiveData<>(SubtitleGenerator.DEFAULT_MAX_WORDS_PER_SUBTITLE);
     private final MutableLiveData<Boolean> keepSentencesTogether = new MutableLiveData<>(SubtitleGenerator.DEFAULT_KEEP_SENTENCES_TOGETHER);
@@ -137,7 +113,6 @@ public class MainViewModel extends AndroidViewModel {
     private final MutableLiveData<String> whisperVadAggressiveness =
             new MutableLiveData<>(SubtitleGenerator.VAD_AGGRESSIVENESS_NORMAL);
     private final MutableLiveData<String> whisperLanguage = new MutableLiveData<>("auto");
-    // 0 = automatic thread selection, otherwise a user-forced Whisper thread count.
     private final MutableLiveData<Integer> whisperThreadCount = new MutableLiveData<>(0);
     private final MutableLiveData<Boolean> translateSubtitles = new MutableLiveData<>(false);
     private final MutableLiveData<String> translationSourceLanguage = new MutableLiveData<>("auto");
@@ -151,24 +126,14 @@ public class MainViewModel extends AndroidViewModel {
     private final MutableLiveData<Boolean> showRamUsage = new MutableLiveData<>(true);
     private final MutableLiveData<Boolean> shortsSmoothAutoFraming = new MutableLiveData<>(false);
 
-    // Navigation and screen command trigger
     private final MutableLiveData<Integer> activeNavigationTab = new MutableLiveData<>(R.id.nav_generate);
     private final MutableLiveData<Boolean> navigateToPreviewTrigger = new MutableLiveData<>(false);
-    private final MutableLiveData<Boolean> navigateToShortsTrigger = new MutableLiveData<>(false);
-    private final MutableLiveData<Boolean> showGemmaCatalogTrigger = new MutableLiveData<>(false);
-    private final MutableLiveData<ShortsProject> shortsProject = new MutableLiveData<>(null);
-    private final MutableLiveData<Boolean> shortsAnalyzing = new MutableLiveData<>(false);
-    private final MutableLiveData<String> shortsError = new MutableLiveData<>("");
-    private final MutableLiveData<String> shortsExportCompletedPath = new MutableLiveData<>("");
     
     private final MutableLiveData<String> ramUsage = new MutableLiveData<>("RAM: -- MB");
 
     private VoskModelManager.DownloadTask activeDownloadTask;
     private String currentQuery = "";
     private int currentCheckedChipId = R.id.filterAllChip;
-    private boolean allowHeavyModelLoad = false;
-    private boolean modelProbeInProgress = false;
-    private Runnable modelProbeTimeoutRunnable;
     private boolean singleGenerationRunning = false;
     private boolean queueCancelRequested = false;
     private QueueItem activeQueueItem;
@@ -220,40 +185,6 @@ public class MainViewModel extends AndroidViewModel {
                 refreshModels(currentQuery, currentCheckedChipId);
             });
         }
-
-        @Override
-        public void onGemmaStateChanged(boolean installed, boolean downloading, int progress,
-                                        String speed, String eta, boolean paused, String error) {
-            handler.post(() -> {
-                gemmaInstalled.setValue(installed);
-                gemmaDownloading.setValue(downloading);
-                gemmaDownloadProgress.setValue(progress);
-                gemmaDownloadPaused.setValue(paused);
-                String status = error == null || error.isEmpty()
-                        ? ((speed == null ? "" : speed) + (eta == null || eta.isEmpty() ? "" : " • " + eta)).trim()
-                        : error;
-                gemmaDownloadStatus.setValue(status);
-                refreshModels(currentQuery, currentCheckedChipId);
-            });
-        }
-
-        @Override
-        public void onShortsProjectChanged(ShortsProject project, String error) {
-            handler.post(() -> {
-                boolean shouldNavigate = Boolean.TRUE.equals(shortsAnalyzing.getValue()) || shortsProject.getValue() == null;
-                shortsAnalyzing.setValue(false);
-                shortsError.setValue(error == null ? "" : error);
-                if (project != null) {
-                    shortsProject.setValue(project);
-                    if (shouldNavigate) navigateToShortsTrigger.setValue(true);
-                }
-            });
-        }
-
-        @Override
-        public void onShortsExportCompleted(String filePath) {
-            handler.post(() -> shortsExportCompletedPath.setValue(filePath == null ? "" : filePath));
-        }
     };
 
     private final ServiceConnection taskServiceConnection = new ServiceConnection() {
@@ -285,8 +216,6 @@ public class MainViewModel extends AndroidViewModel {
         subtitleGenerator = new SubtitleGenerator(application);
         queueStore = new QueueStore(application);
         exportStore = new ExportStore(application);
-        gemmaModelManager = new GemmaModelManager(application);
-        shortsProjectStore = new ShortsProjectStore(application);
         settingsPrefs = application.getSharedPreferences(PREFS_SETTINGS, android.content.Context.MODE_PRIVATE);
         loadSettings();
 
@@ -294,7 +223,6 @@ public class MainViewModel extends AndroidViewModel {
         loadCatalog();
         loadQueueItemsFromDb();
         startRamUsagePolling();
-        gemmaInstalled.setValue(gemmaModelManager.isInstalled());
     }
 
     private void bindTaskService() {
@@ -325,12 +253,6 @@ public class MainViewModel extends AndroidViewModel {
     private void applyTaskState(AutoSubTaskState state) {
         if (state == null) return;
         queueRunning.setValue(state.isQueueRunning());
-        shortsAnalyzing.setValue(state.getTaskType() == AutoSubTaskState.TaskType.SHORTS_ANALYSIS
-                || state.getTaskType() == AutoSubTaskState.TaskType.GEMMA_MODEL_LOAD);
-        if (state.getTaskType() == AutoSubTaskState.TaskType.SHORTS_ANALYSIS
-                || state.getTaskType() == AutoSubTaskState.TaskType.GEMMA_MODEL_LOAD) {
-            generalStatusText.setValue(state.getMessage());
-        }
         activeDownloadModelId.setValue(state.getActiveDownloadModelId());
         if (state.getTaskType() == AutoSubTaskState.TaskType.MODEL_DOWNLOAD) {
             activeDownloadProgress.setValue(Math.max(0, state.getProgress()));
@@ -395,7 +317,6 @@ public class MainViewModel extends AndroidViewModel {
         startQueue();
     }
 
-    // --- LiveData Getters ---
     public LiveData<Boolean> getModelReady() { return modelReady; }
     public LiveData<VoskModelInfo> getSelectedModelInfo() { return selectedModelInfo; }
     public LiveData<String> getModelStatusText() { return modelStatusText; }
@@ -407,11 +328,6 @@ public class MainViewModel extends AndroidViewModel {
     public LiveData<String> getActiveDownloadEtaText() { return activeDownloadEtaText; }
     public LiveData<Boolean> getActiveDownloadPaused() { return activeDownloadPaused; }
     public LiveData<List<String>> getQueuedDownloadModelIds() { return queuedDownloadModelIds; }
-    public LiveData<Boolean> getGemmaInstalled() { return gemmaInstalled; }
-    public LiveData<Boolean> getGemmaDownloading() { return gemmaDownloading; }
-    public LiveData<Integer> getGemmaDownloadProgress() { return gemmaDownloadProgress; }
-    public LiveData<String> getGemmaDownloadStatus() { return gemmaDownloadStatus; }
-    public LiveData<Boolean> getGemmaDownloadPaused() { return gemmaDownloadPaused; }
     
     public LiveData<List<QueueItem>> getQueueItems() { return queueItems; }
     public LiveData<Boolean> getQueueRunning() { return queueRunning; }
@@ -449,14 +365,6 @@ public class MainViewModel extends AndroidViewModel {
 
     public LiveData<Integer> getActiveNavigationTab() { return activeNavigationTab; }
     public LiveData<Boolean> getNavigateToPreviewTrigger() { return navigateToPreviewTrigger; }
-    public LiveData<Boolean> getNavigateToShortsTrigger() { return navigateToShortsTrigger; }
-    public LiveData<Boolean> getShowGemmaCatalogTrigger() { return showGemmaCatalogTrigger; }
-    public LiveData<ShortsProject> getShortsProject() { return shortsProject; }
-    public LiveData<Boolean> getShortsAnalyzing() { return shortsAnalyzing; }
-    public LiveData<String> getShortsError() { return shortsError; }
-    public void consumeShortsError() { shortsError.setValue(""); }
-    public LiveData<String> getShortsExportCompletedPath() { return shortsExportCompletedPath; }
-    public void consumeShortsExportCompletedPath() { shortsExportCompletedPath.setValue(""); }
     public LiveData<String> getRamUsage() { return ramUsage; }
 
     public VoskModelManager getModelManager() { return modelManager; }
@@ -510,140 +418,8 @@ public class MainViewModel extends AndroidViewModel {
         activeNavigationTab.setValue(id);
     }
 
-    public void openModelsForGemma() {
-        showGemmaCatalogTrigger.setValue(true);
-        activeNavigationTab.setValue(R.id.nav_models);
-    }
-
-    public void consumeShowGemmaCatalogTrigger() {
-        showGemmaCatalogTrigger.setValue(false);
-    }
-
     public void consumeNavigateToPreviewTrigger() {
         navigateToPreviewTrigger.setValue(false);
-    }
-
-    public interface ShortsProjectCallback { void onLoaded(ShortsProject project); }
-
-    public void consumeNavigateToShortsTrigger() { navigateToShortsTrigger.setValue(false); }
-
-    public boolean isGemmaLowMemoryDevice() { return gemmaModelManager.isLowMemoryDevice(); }
-    public boolean isShortsAiSupported() { return ShortsLlmEngineFactory.isSupported(); }
-
-    public void startGemmaDownload() {
-        runWhenTaskServiceReady(true, () -> taskService.startGemmaDownload());
-    }
-
-    public void pauseGemmaDownload() {
-        runWhenTaskServiceReady(false, () -> taskService.pauseGemmaDownload());
-    }
-
-    public void cancelGemmaDownload() {
-        runWhenTaskServiceReady(false, () -> taskService.cancelGemmaDownload());
-    }
-
-    public void deleteGemmaModel() {
-        runWhenTaskServiceReady(false, () -> taskService.deleteGemmaModel());
-    }
-
-    public void prepareShorts(QueueItem item) {
-        if (item == null) return;
-        selectedQueueItem.setValue(item);
-        currentVideoUri.setValue(item.getVideoUri());
-        subtitleEntries.setValue(item.getSubtitles());
-        runWhenTaskServiceReady(false, () -> {
-            ShortsProject existing = taskService.getShortsProject(item.getId());
-            handler.post(() -> {
-                shortsProject.setValue(existing);
-                if (existing != null) navigateToShortsTrigger.setValue(true);
-            });
-        });
-    }
-
-    public void loadShortsProject(QueueItem item, ShortsProjectCallback callback) {
-        if (item == null) { callback.onLoaded(null); return; }
-        selectedQueueItem.setValue(item);
-        currentVideoUri.setValue(item.getVideoUri());
-        subtitleEntries.setValue(item.getSubtitles());
-        runWhenTaskServiceReady(false, () -> {
-            ShortsProject project = taskService.getShortsProject(item.getId());
-            handler.post(() -> callback.onLoaded(project));
-        });
-    }
-
-    public void analyzeShorts(QueueItem item, int count, int minSeconds, int maxSeconds, String focus,
-                              boolean preferGpu, boolean enableThinking) {
-        if (item == null) return;
-        selectedQueueItem.setValue(item);
-        currentVideoUri.setValue(item.getVideoUri());
-        subtitleEntries.setValue(item.getSubtitles());
-        shortsError.setValue("");
-        shortsAnalyzing.setValue(true);
-        runWhenTaskServiceReady(true, () -> taskService.analyzeShorts(item, count, minSeconds, maxSeconds,
-                focus, preferGpu, enableThinking));
-    }
-
-    public void saveShortsProject(ShortsProject project) {
-        if (project == null) return;
-        shortsProject.setValue(project);
-        runWhenTaskServiceReady(false, () -> taskService.saveShortsProject(project));
-    }
-
-    public void exportShorts(File outputDir) {
-        QueueItem item = selectedQueueItem.getValue();
-        ShortsProject project = shortsProject.getValue();
-        if (item == null || project == null) return;
-        saveShortsProject(project);
-        runWhenTaskServiceReady(true, () -> taskService.exportShorts(item, project, outputDir));
-    }
-
-    public void preparePhraseMontage(QueueItem item, String phrase, boolean keepWholeSubtitle) {
-        if (item == null) return;
-        try {
-            List<PhraseMontageMatcher.Match> matches = PhraseMontageMatcher.findMatches(
-                    item.getSubtitles(), phrase, keepWholeSubtitle);
-            if (matches.isEmpty()) {
-                shortsError.setValue("No occurrences of ‘" + phrase.trim() + "’ were found");
-                return;
-            }
-            List<ShortsCandidate> candidates = new ArrayList<>();
-            for (int i = 0; i < matches.size(); i++) {
-                PhraseMontageMatcher.Match match = matches.get(i);
-                ShortsCandidate candidate = new ShortsCandidate(
-                        match.getStartSubtitleId(), match.getEndSubtitleId(),
-                        match.getStartMs(), match.getEndMs(),
-                        "Match " + (i + 1) + ": " + phrase,
-                        "", keepWholeSubtitle ? "Complete subtitle cue" : "Exact phrase timing", 100);
-                candidate.setBurnCaptions(false);
-                candidates.add(candidate);
-            }
-            ShortsProject phraseProject = new ShortsProject(item.getId(), phrase,
-                    candidates.size(), 0, Integer.MAX_VALUE / 1000);
-            phraseProject.setMode(ShortsProject.Mode.PHRASE_MONTAGE);
-            phraseProject.setPhrase(phrase);
-            phraseProject.setKeepWholeSubtitle(keepWholeSubtitle);
-            phraseProject.setCandidates(candidates);
-            selectedQueueItem.setValue(item);
-            currentVideoUri.setValue(item.getVideoUri());
-            subtitleEntries.setValue(item.getSubtitles());
-            shortsProject.setValue(phraseProject);
-            saveShortsProject(phraseProject);
-            navigateToShortsTrigger.setValue(true);
-        } catch (Exception error) {
-            shortsError.setValue(error.getMessage() == null ? "Could not create phrase montage" : error.getMessage());
-        }
-    }
-
-    public void exportPhraseMontageProject(File outputDir, SubtitleGenerator.VideoExportCallback callback) {
-        QueueItem item = selectedQueueItem.getValue();
-        ShortsProject project = shortsProject.getValue();
-        if (item == null || project == null || !project.isPhraseMontage()) {
-            callback.onError("No phrase montage is ready");
-            return;
-        }
-        saveShortsProject(project);
-        runWhenTaskServiceReady(true, () -> taskService.exportPhraseMontage(
-                item, project, outputDir, callback));
     }
 
     public void exportCondensedQueueItem(QueueItem item, boolean useVad, File outputDir,
@@ -664,7 +440,6 @@ public class MainViewModel extends AndroidViewModel {
                 item, useVad, outputDir, outputMode, layerMode, callback));
     }
 
-    // --- Settings Setter ---
     public void setBatchFormat(String format) {
         batchFormat.setValue(format);
         settingsPrefs.edit().putString(KEY_BATCH_FORMAT, format == null ? "srt" : format).apply();
@@ -782,42 +557,29 @@ public class MainViewModel extends AndroidViewModel {
         return value == null ? fallback : value;
     }
 
-    public void setShortsCaptionSize(float size) {
-        shortsCaptionSize.setValue(size);
-    }
-
-    public void setShortsUppercase(boolean uppercase) {
-        shortsUppercase.setValue(uppercase);
-    }
-
+    public void setShortsCaptionSize(float size) { shortsCaptionSize.setValue(size); }
+    public void setShortsUppercase(boolean uppercase) { shortsUppercase.setValue(uppercase); }
     public void setShortsWordByWordDefault(boolean enabled) {
         shortsWordByWordDefault.setValue(enabled);
         settingsPrefs.edit().putBoolean(KEY_SHORTS_MODE_WORD_BY_WORD, enabled).apply();
     }
-
     public void setSkipShortsDialog(boolean skip) {
         skipShortsDialog.setValue(skip);
         settingsPrefs.edit().putBoolean(KEY_SHORTS_DONT_SHOW_AGAIN, skip).apply();
     }
-
     public void setShowCompletionNotifications(boolean enabled) {
         showCompletionNotifications.setValue(enabled);
         settingsPrefs.edit().putBoolean(KEY_SHOW_COMPLETION_NOTIFICATIONS, enabled).apply();
     }
-
     public void setShowRamUsage(boolean enabled) {
         showRamUsage.setValue(enabled);
         settingsPrefs.edit().putBoolean(KEY_SHOW_RAM_USAGE, enabled).apply();
     }
-
     public void setShortsSmoothAutoFraming(boolean enabled) {
         shortsSmoothAutoFraming.setValue(enabled);
         settingsPrefs.edit().putBoolean(KEY_SHORTS_SMOOTH_AUTO_FRAMING, enabled).apply();
     }
-
-    public void setShortsPreviewMode(boolean isShorts) {
-        shortsPreviewMode.setValue(isShorts);
-    }
+    public void setShortsPreviewMode(boolean isShorts) { shortsPreviewMode.setValue(isShorts); }
 
     public void setShortsCaptionPosition(float x, float y) {
         float clampedX = clampNormalizedPosition(x);
@@ -877,8 +639,6 @@ public class MainViewModel extends AndroidViewModel {
         return Math.max(0.5f, Math.min(3f, value));
     }
 
-    // --- Business Logic API ---
-
     public void loadCatalog() {
         try {
             modelManager.loadCatalog();
@@ -901,42 +661,25 @@ public class MainViewModel extends AndroidViewModel {
         this.currentCheckedChipId = checkId;
 
         List<VoskModelInfo> models = new ArrayList<>(modelManager.search(currentQuery));
-        VoskModelInfo gemmaModel = createGemmaCatalogModel();
-        if (matchesGemmaQuery(currentQuery, gemmaModel)) {
-            models.add(gemmaModel);
-        }
+
         if (checkId == R.id.filterInstalledChip) {
             List<VoskModelInfo> filtered = new ArrayList<>();
             for (VoskModelInfo model : models) {
-                boolean installed = isGemmaCatalogModel(model)
-                        ? Boolean.TRUE.equals(gemmaInstalled.getValue())
-                        : modelManager.isInstalled(model.getId());
-                if (installed) filtered.add(model);
+                if (modelManager.isInstalled(model.getId())) filtered.add(model);
             }
             models = filtered;
         } else if (checkId == R.id.filterMobileChip) {
             List<VoskModelInfo> filtered = new ArrayList<>();
             for (VoskModelInfo model : models) {
-                if (!isGemmaCatalogModel(model) && model.isMobileRecommended()) filtered.add(model);
-            }
-            models = filtered;
-        } else if (checkId == R.id.filterAiChip) {
-            List<VoskModelInfo> filtered = new ArrayList<>();
-            for (VoskModelInfo model : models) {
-                if (isGemmaCatalogModel(model)) filtered.add(model);
+                if (model.isMobileRecommended()) filtered.add(model);
             }
             models = filtered;
         } else if (checkId == R.id.filterDownloadingChip) {
             List<VoskModelInfo> filtered = new ArrayList<>();
             String activeId = activeDownloadModelId.getValue();
             for (VoskModelInfo model : models) {
-                boolean gemma = isGemmaCatalogModel(model);
-                boolean isDownloading = gemma
-                        ? Boolean.TRUE.equals(gemmaDownloading.getValue())
-                        : activeId != null && activeId.equals(model.getId());
-                boolean isPartial = gemma
-                        ? Boolean.TRUE.equals(gemmaDownloadPaused.getValue())
-                        : modelManager.hasPartialDownload(model.getId());
+                boolean isDownloading = activeId != null && activeId.equals(model.getId());
+                boolean isPartial = modelManager.hasPartialDownload(model.getId());
                 if (isDownloading || isPartial) {
                     filtered.add(model);
                 }
@@ -945,7 +688,7 @@ public class MainViewModel extends AndroidViewModel {
         }
 
         String downloadingId = activeDownloadModelId.getValue();
-        if (downloadingId != null && checkId != R.id.filterAiChip) {
+        if (downloadingId != null) {
             boolean alreadyInList = false;
             for (VoskModelInfo m : models) {
                 if (m.getId().equals(downloadingId)) {
@@ -957,8 +700,6 @@ public class MainViewModel extends AndroidViewModel {
                 VoskModelInfo downloadingModel = modelManager.findById(downloadingId);
                 if (downloadingModel != null) {
                     models.add(downloadingModel);
-                    Collections.sort(models, Comparator.comparing(VoskModelInfo::getLanguage)
-                            .thenComparing(VoskModelInfo::getId));
                 }
             }
         }
@@ -967,33 +708,6 @@ public class MainViewModel extends AndroidViewModel {
                 .thenComparing(VoskModelInfo::getId));
 
         catalogModels.setValue(models);
-    }
-
-    private VoskModelInfo createGemmaCatalogModel() {
-        return new VoskModelInfo(
-                GemmaModelManager.MODEL_ID,
-                "Gemma 4 E2B",
-                "ai-shorts",
-                "2.6 GB",
-                "Gemma Terms",
-                "On-device AI Shorts editor • Android 12+ • text only",
-                "",
-                false,
-                "",
-                false);
-    }
-
-    private boolean matchesGemmaQuery(String query, VoskModelInfo model) {
-        String normalized = query == null ? "" : query.trim().toLowerCase(Locale.US);
-        if (normalized.isEmpty()) return true;
-        return model.getLanguage().toLowerCase(Locale.US).contains(normalized)
-                || model.getId().toLowerCase(Locale.US).contains(normalized)
-                || model.getDetails().toLowerCase(Locale.US).contains(normalized)
-                || "ai shorts gemma".contains(normalized);
-    }
-
-    private boolean isGemmaCatalogModel(VoskModelInfo model) {
-        return model != null && GemmaModelManager.MODEL_ID.equals(model.getId());
     }
 
     public VoskModelManager.ModelLoadMode getModelLoadMode(VoskModelInfo modelInfo) {
@@ -1020,14 +734,11 @@ public class MainViewModel extends AndroidViewModel {
         modelReady.setValue(false);
         updateSelectedModelViews(info);
         generalStatusText.setValue("Loading speech model...");
-        boolean allowHeavy = allowHeavyModelLoad;
-        allowHeavyModelLoad = false;
-        runWhenTaskServiceReady(true, () -> taskService.initializeSelectedModel(allowHeavy));
+        runWhenTaskServiceReady(true, () -> taskService.initializeSelectedModel(false));
     }
 
     private boolean shouldDeferHeavyModelLoad(VoskModelInfo modelInfo) {
-        return !allowHeavyModelLoad
-                && modelInfo != null
+        return modelInfo != null
                 && !modelInfo.isBundled()
                 && modelManager.getModelLoadMode(modelInfo) == VoskModelManager.ModelLoadMode.FULL_QUALITY
                 && (modelInfo.isVeryLarge() || !modelInfo.isMobileRecommended());
@@ -1046,83 +757,19 @@ public class MainViewModel extends AndroidViewModel {
         modelStatusText.setValue(status);
     }
 
-    public void maybeSelectModel(VoskModelInfo modelInfo, ProbeCallback callback) {
-        if (singleGenerationRunning || Boolean.TRUE.equals(queueRunning.getValue())) {
-            callback.onProbeError("Wait for current generation to finish before switching models");
-            return;
-        }
-        if (!modelInfo.isWhisper() && (modelInfo.isVeryLarge() || !modelInfo.isMobileRecommended())) {
-            if (modelManager.shouldUseCompatibilityMode(modelInfo)) {
-                callback.onProbeError("ASK_COMPATIBILITY"); // Signal back to Fragment to show dialog
-                return;
-            }
-            callback.onProbeError("ASK_PROBE"); // Signal back to Fragment to show dialog
-            return;
-        }
-        selectModel(modelInfo);
-    }
-
     public void selectModelInCompatibilityMode(VoskModelInfo modelInfo) {
-        selectModelInLoadMode(modelInfo, VoskModelManager.ModelLoadMode.COMPATIBILITY);
-    }
-
-    public void selectModelInLoadMode(VoskModelInfo modelInfo, VoskModelManager.ModelLoadMode loadMode) {
-        modelManager.setModelLoadMode(modelInfo, loadMode);
+        modelManager.setModelLoadMode(modelInfo, VoskModelManager.ModelLoadMode.COMPATIBILITY);
         selectModel(modelInfo);
     }
 
     public void selectModel(VoskModelInfo modelInfo) {
-        allowHeavyModelLoad = modelInfo.isVeryLarge() || !modelInfo.isMobileRecommended();
         modelManager.selectModel(modelInfo.getId());
         initializeSelectedModel();
     }
 
-    public void probeAndSelectHeavyModel(VoskModelInfo modelInfo, ProbeCallback callback) {
-        if (modelProbeInProgress) return;
-        modelProbeInProgress = true;
-        callback.onProbeStarted();
-
-        ResultReceiver receiver = new ResultReceiver(handler) {
-            @Override
-            protected void onReceiveResult(int resultCode, Bundle resultData) {
-                if (!modelProbeInProgress) return;
-                finishModelProbe();
-                callback.onProbeFinished();
-                if (resultCode == ModelLoadProbeService.RESULT_OK) {
-                    modelManager.setModelLoadMode(modelInfo, VoskModelManager.ModelLoadMode.FULL_QUALITY);
-                    selectModel(modelInfo);
-                    callback.onProbeSuccess();
-                } else {
-                    String error = resultData != null ? resultData.getString(ModelLoadProbeService.EXTRA_ERROR, "Model failed to load") : "Model failed to load";
-                    callback.onProbeError(error);
-                }
-            }
-        };
-
-        modelProbeTimeoutRunnable = () -> {
-            finishModelProbe();
-            callback.onProbeFinished();
-            callback.onProbeError("Full-quality model load did not finish. Android may have killed the probe process.");
-        };
-        handler.postDelayed(modelProbeTimeoutRunnable, 90000);
-
-        Intent intent = new Intent(getApplication(), ModelLoadProbeService.class);
-        intent.putExtra(ModelLoadProbeService.EXTRA_MODEL_ID, modelInfo.getId());
-        intent.putExtra(ModelLoadProbeService.EXTRA_RECEIVER, receiver);
-        getApplication().startService(intent);
-    }
-
-    private void finishModelProbe() {
-        if (modelProbeTimeoutRunnable != null) {
-            handler.removeCallbacks(modelProbeTimeoutRunnable);
-            modelProbeTimeoutRunnable = null;
-        }
-        modelProbeInProgress = false;
-    }
-
     public void confirmDeleteModel(VoskModelInfo modelInfo) {
         boolean wasSelected = selectedModelInfo.getValue() != null && selectedModelInfo.getValue().getId().equals(modelInfo.getId());
-        boolean deleted = modelManager.deleteModel(modelInfo.getId());
+        modelManager.deleteModel(modelInfo.getId());
         if (wasSelected) {
             initializeSelectedModel();
         } else {
@@ -1132,195 +779,19 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public void startModelDownload(VoskModelInfo modelInfo) {
-        if (useTaskService()) {
-            runWhenTaskServiceReady(true, () -> taskService.startModelDownload(modelInfo));
-            return;
-        }
-        // If a download is already active, queue this one
-        if (activeDownloadTask != null) {
-            for (VoskModelInfo queued : downloadQueue) {
-                if (queued.getId().equals(modelInfo.getId())) return;
-            }
-            if (modelInfo.getId().equals(activeDownloadModelId.getValue())) return;
-            downloadQueue.add(modelInfo);
-            updateQueuedDownloadIds();
-            loadCatalog();
-            return;
-        }
-        activeDownloadModelId.setValue(modelInfo.getId());
-        activeDownloadProgress.setValue(0);
-        activeDownloadSpeedText.setValue("");
-        activeDownloadEtaText.setValue("");
-        activeDownloadPaused.setValue(false);
-        final long startTime = System.currentTimeMillis();
-        
-        activeDownloadTask = modelManager.downloadModel(modelInfo.getId(), new VoskModelManager.DownloadCallback() {
-            @Override
-            public void onProgress(int progress, long bytesDownloaded, long totalBytes) {
-                long now = System.currentTimeMillis();
-                double elapsedSec = (now - startTime) / 1000.0;
-                String speedStr = "";
-                String etaStr = "";
-                if (elapsedSec > 0.1 && bytesDownloaded > 0) {
-                    double speedBytesPerSec = bytesDownloaded / elapsedSec;
-                    long remainingBytes = totalBytes - bytesDownloaded;
-                    long remainingSec = (long) (remainingBytes / speedBytesPerSec);
-                    
-                    if (speedBytesPerSec < 1024 * 1024) {
-                        speedStr = String.format(Locale.US, "%.1f KB/s", speedBytesPerSec / 1024.0);
-                    } else {
-                        speedStr = String.format(Locale.US, "%.1f MB/s", speedBytesPerSec / (1024.0 * 1024.0));
-                    }
-                    
-                    if (remainingSec < 60) {
-                        etaStr = String.format(Locale.US, "%ds left", remainingSec);
-                    } else if (remainingSec < 3600) {
-                        etaStr = String.format(Locale.US, "%dm %ds left", remainingSec / 60, remainingSec % 60);
-                    } else {
-                        etaStr = String.format(Locale.US, "%dh %dm left", remainingSec / 3600, (remainingSec % 3600) / 60);
-                    }
-                }
-                final String fSpeed = speedStr;
-                final String fEta = etaStr;
-                handler.post(() -> {
-                    activeDownloadProgress.setValue(progress);
-                    activeDownloadSpeedText.setValue(fSpeed);
-                    activeDownloadEtaText.setValue(fEta);
-                    
-                    String progressContent = progress + "%";
-                    if (!fSpeed.isEmpty() || !fEta.isEmpty()) {
-                        progressContent += " (" + fSpeed + " • " + fEta + ")";
-                    }
-                    NotificationHelper.showProgressNotification(
-                            getApplication(),
-                            1001,
-                            "Downloading Model: " + modelInfo.getLanguage(),
-                            progressContent,
-                            progress
-                    );
-                });
-            }
-
-            @Override
-            public void onComplete(VoskModelInfo downloadedModel) {
-                handler.post(() -> {
-                    activeDownloadTask = null;
-                    activeDownloadModelId.setValue(null);
-                    activeDownloadProgress.setValue(0);
-                    activeDownloadSpeedText.setValue("");
-                    activeDownloadEtaText.setValue("");
-                    activeDownloadPaused.setValue(false);
-                    
-                    NotificationHelper.cancelNotification(getApplication(), 1001);
-                    NotificationHelper.showSuccessNotification(
-                            getApplication(),
-                            1001,
-                            "Model Download Complete",
-                            downloadedModel.getLanguage() + " model downloaded successfully."
-                    );
-                    
-                    updateSelectedModelViews(modelManager.getSelectedModel());
-                    loadCatalog();
-                    processNextDownloadQueue();
-                });
-            }
-
-            @Override
-            public void onCancelled() {
-                handler.post(() -> {
-                    activeDownloadTask = null;
-                    activeDownloadModelId.setValue(null);
-                    activeDownloadProgress.setValue(0);
-                    activeDownloadSpeedText.setValue("");
-                    activeDownloadEtaText.setValue("");
-                    activeDownloadPaused.setValue(false);
-                    NotificationHelper.cancelNotification(getApplication(), 1001);
-                    loadCatalog();
-                    processNextDownloadQueue();
-                });
-            }
-
-            @Override
-            public void onPaused() {
-                handler.post(() -> {
-                    activeDownloadSpeedText.setValue("Paused");
-                    activeDownloadEtaText.setValue("");
-                    activeDownloadPaused.setValue(true);
-                    
-                    int progress = activeDownloadProgress.getValue() != null ? activeDownloadProgress.getValue() : 0;
-                    NotificationHelper.showProgressNotification(
-                            getApplication(),
-                            1001,
-                            "Download Paused: " + modelInfo.getLanguage(),
-                            progress + "%",
-                            progress
-                    );
-                    
-                    loadCatalog();
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> {
-                    activeDownloadTask = null;
-                    activeDownloadModelId.setValue(null);
-                    activeDownloadProgress.setValue(0);
-                    activeDownloadSpeedText.setValue("");
-                    activeDownloadEtaText.setValue("");
-                    activeDownloadPaused.setValue(false);
-                    NotificationHelper.cancelNotification(getApplication(), 1001);
-                    loadCatalog();
-                    processNextDownloadQueue();
-                });
-            }
-        });
+        runWhenTaskServiceReady(true, () -> taskService.startModelDownload(modelInfo));
     }
 
     public void pauseActiveDownload() {
-        if (useTaskService()) {
-            runWhenTaskServiceReady(false, () -> taskService.pauseActiveDownload());
-            return;
-        }
-        if (activeDownloadTask != null) {
-            activeDownloadTask.pause();
-            activeDownloadPaused.setValue(true);
-        }
+        runWhenTaskServiceReady(false, () -> taskService.pauseActiveDownload());
     }
 
     public void cancelActiveDownload() {
-        if (useTaskService()) {
-            runWhenTaskServiceReady(false, () -> taskService.cancelActiveDownload());
-            return;
-        }
-        if (activeDownloadTask != null) activeDownloadTask.cancel();
-        else processNextDownloadQueue();
-        activeDownloadPaused.setValue(false);
+        runWhenTaskServiceReady(false, () -> taskService.cancelActiveDownload());
     }
 
     public void cancelQueuedDownload(String modelId) {
-        if (useTaskService()) {
-            runWhenTaskServiceReady(false, () -> taskService.cancelQueuedDownload(modelId));
-            return;
-        }
-        downloadQueue.removeIf(m -> m.getId().equals(modelId));
-        updateQueuedDownloadIds();
-        loadCatalog();
-    }
-
-    private void processNextDownloadQueue() {
-        if (downloadQueue.isEmpty()) return;
-        VoskModelInfo next = downloadQueue.remove(0);
-        updateQueuedDownloadIds();
-        startModelDownload(next);
-    }
-
-    private void updateQueuedDownloadIds() {
-        List<String> ids = new ArrayList<>();
-        for (VoskModelInfo m : downloadQueue) {
-            ids.add(m.getId());
-        }
-        queuedDownloadModelIds.setValue(ids);
+        runWhenTaskServiceReady(false, () -> taskService.cancelQueuedDownload(modelId));
     }
 
     public boolean shouldShowShortsDialog(List<Uri> uris, RotationResolver rotationResolver) {
@@ -1343,8 +814,6 @@ public class MainViewModel extends AndroidViewModel {
         shortsWordByWordDefault.setValue(wordByWord);
         skipShortsDialog.setValue(dontShowAgain);
     }
-
-    // --- Video Queue logic ---
 
     private String generateThumbnail(Uri uri, long itemId) {
         android.media.MediaMetadataRetriever retriever = new android.media.MediaMetadataRetriever();
@@ -1394,9 +863,6 @@ public class MainViewModel extends AndroidViewModel {
             boolean wordByWordCaptions = settingsPrefs.getBoolean(KEY_SHORTS_MODE_WORD_BY_WORD, false);
             for (Uri uri : uris) {
                 QueueItem item = new QueueItem(uri, nameResolver.resolve(uri));
-                // "Shorts mode" for an item means word-by-word captions, which only applies when the
-                // video is vertical AND the user picked word-by-word in the Shorts dialog. A vertical
-                // video with "Standard captions" is treated as a normal video.
                 item.setShortsVideo(rotationResolver.isVertical(uri) && wordByWordCaptions);
                 item.setUseVad(useVad);
                 long id = queueStore.addItem(item);
@@ -1420,291 +886,19 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public void startQueue() {
-        if (useTaskService()) {
-            runWhenTaskServiceReady(true, () -> taskService.startQueue());
-            return;
-        }
-        if (!Boolean.TRUE.equals(modelReady.getValue())) {
-            return;
-        }
-        if (singleGenerationRunning) {
-            return;
-        }
-        if (Boolean.TRUE.equals(queueRunning.getValue())) return;
-
-        List<QueueItem> current = queueItems.getValue();
-        if (current == null || current.isEmpty()) return;
-
-        boolean hasPending = false;
-        for (QueueItem item : current) {
-            if (item.getStatus() == QueueItem.Status.PENDING) {
-                hasPending = true;
-                break;
-            }
-        }
-        if (!hasPending) {
-            return;
-        }
-        queueRunning.setValue(true);
-        queueCancelRequested = false;
-        processNextQueueItem();
+        runWhenTaskServiceReady(true, () -> taskService.startQueue());
     }
 
-    private void processNextQueueItem() {
-        if (queueCancelRequested) {
-            queueRunning.setValue(false);
-            activeQueueItem = null;
-            refreshQueue();
-            return;
-        }
-        List<QueueItem> current = queueItems.getValue();
-        if (current == null) {
-            queueRunning.setValue(false);
-            activeQueueItem = null;
-            return;
-        }
-
-        QueueItem next = null;
-        for (QueueItem item : current) {
-            if (item.getStatus() == QueueItem.Status.PENDING) {
-                next = item;
-                break;
-            }
-        }
-        if (next == null) {
-            queueRunning.setValue(false);
-            activeQueueItem = null;
-            refreshQueue();
-            return;
-        }
-
-        final QueueItem queueItem = next;
-        activeQueueItem = queueItem;
-        queueItem.setStatus(QueueItem.Status.PROCESSING);
-        queueItem.setProgress(-1);
-        queueItem.setMessage("Extracting audio...");
-        
-        String permanentAudioPath = new java.io.File(getApplication().getFilesDir(), "audio_" + queueItem.getId() + ".wav").getAbsolutePath();
-        queueItem.setAudioPath(permanentAudioPath);
-        
-        refreshQueue();
-
-        // The item's shorts flag already captures the word-by-word choice made when it was queued.
-        boolean useWordByWord = queueItem.isShortsVideo();
-        subtitleGenerator.setWordByWordMode(useWordByWord);
-        subtitleGenerator.setMaxWordsPerSubtitle(settingsPrefs.getInt(
-                KEY_SUBTITLE_MAX_WORDS, SubtitleGenerator.DEFAULT_MAX_WORDS_PER_SUBTITLE));
-        subtitleGenerator.setKeepSentencesTogether(settingsPrefs.getBoolean(
-                KEY_KEEP_SENTENCES_TOGETHER, SubtitleGenerator.DEFAULT_KEEP_SENTENCES_TOGETHER));
-        subtitleGenerator.setSuppressWhisperSdh(settingsPrefs.getBoolean(KEY_SUPPRESS_WHISPER_SDH, true));
-        subtitleGenerator.setWhisperVadEnabled(
-                settingsPrefs.getBoolean(KEY_WHISPER_VAD_ENABLED, false) || queueItem.isUseVad());
-        subtitleGenerator.setWhisperVadModel(settingsPrefs.getString(
-                KEY_WHISPER_VAD_MODEL, SubtitleGenerator.VAD_MODEL_WEBRTC));
-        subtitleGenerator.setWhisperVadAggressiveness(settingsPrefs.getString(
-                KEY_WHISPER_VAD_AGGRESSIVENESS, SubtitleGenerator.VAD_AGGRESSIVENESS_NORMAL));
-        subtitleGenerator.setWhisperLanguage(settingsPrefs.getString(KEY_WHISPER_LANGUAGE, "auto"));
-        subtitleGenerator.setWhisperThreadCount(settingsPrefs.getInt(KEY_WHISPER_THREAD_COUNT, 0));
-        subtitleGenerator.setTranslationSettings(
-                settingsPrefs.getBoolean(KEY_TRANSLATE_SUBTITLES, false),
-                settingsPrefs.getString(KEY_TRANSLATION_SOURCE_LANGUAGE, "auto"),
-                settingsPrefs.getString(KEY_TRANSLATION_TARGET_LANGUAGE,
-                        SubtitleGenerator.getDefaultTranslationTargetLanguage()));
-
-        subtitleGenerator.generateSubtitles(queueItem.getVideoUri(), permanentAudioPath, new SubtitleGenerator.SubtitleGenerationCallback() {
-            @Override
-            public void onPartialSubtitlesGenerated(List<SubtitleGenerator.SubtitleEntry> partialSubtitles) {
-                handler.post(() -> {
-                    if (isRemovedActiveQueueItem(queueItem)) {
-                        return;
-                    }
-                    queueItem.setSubtitles(partialSubtitles);
-                    queueItem.setPreviewText(getPreviewTextHelper(partialSubtitles));
-                    if (queueItem == selectedQueueItem.getValue()) {
-                        subtitleEntries.setValue(partialSubtitles);
-                    }
-                    refreshQueue();
-                });
-            }
-
-            @Override
-            public void onSubtitlesGenerated(List<SubtitleGenerator.SubtitleEntry> entries) {
-                if (isRemovedActiveQueueItem(queueItem)) {
-                    handler.post(() -> finishRemovedActiveQueueItem(queueItem));
-                    return;
-                }
-                
-                NotificationHelper.cancelNotification(getApplication(), 2001);
-                NotificationHelper.showSuccessNotification(
-                        getApplication(),
-                        2001,
-                        "Subtitles Generated",
-                        "Subtitles saved for " + queueItem.getDisplayName()
-                );
-                
-                queueItem.setSubtitles(entries);
-                queueItem.setTranslationSourceLanguage(subtitleGenerator.getResolvedTranslationSourceLanguage());
-                queueItem.setTranslationTargetLanguage(subtitleGenerator.getTranslationTargetLanguage());
-                queueItem.setTranslationStatus(SubtitleGenerator.hasTranslatedSubtitles(entries) ? "translated" : "");
-                queueItem.setPreviewText(getPreviewTextHelper(entries));
-                subtitleGenerator.saveSubtitlesToFile(entries, batchFormat.getValue(), queueItem.getVideoUri(), new SubtitleGenerator.SubtitleSaveCallback() {
-                    @Override
-                    public void onSubtitlesSaved(String filePath) {
-                        handler.post(() -> {
-                            if (isRemovedActiveQueueItem(queueItem)) {
-                                finishRemovedActiveQueueItem(queueItem);
-                                return;
-                            }
-                            String savedFormat = batchFormat.getValue() == null ? "srt" : batchFormat.getValue();
-                            registerExport(filePath, ExportRecord.TYPE_SUBTITLE, queueItem.getVideoUri(),
-                                    queueItem.getDisplayName(), savedFormat.toLowerCase(Locale.getDefault()) + "-subtitles",
-                                    savedFormat);
-                            queueItem.setStatus(QueueItem.Status.COMPLETED);
-                            queueItem.setProgress(100);
-                            queueItem.setOutputPath(filePath);
-                            queueItem.setMessage("");
-                            
-                            String format = batchFormat.getValue().toLowerCase(Locale.getDefault());
-                            if ("srt".equals(format)) {
-                                queueItem.setSrtPath(filePath);
-                            } else if ("vtt".equals(format)) {
-                                queueItem.setVttPath(filePath);
-                            }
-                            
-                            if (queueItem == selectedQueueItem.getValue()) {
-                                subtitleEntries.setValue(entries);
-                            }
-                            refreshQueue();
-                            processNextQueueItem();
-                        });
-                    }
-
-                    @Override
-                    public void onError(String errorMessage) {
-                        handler.post(() -> {
-                            if (isRemovedActiveQueueItem(queueItem)) {
-                                finishRemovedActiveQueueItem(queueItem);
-                                return;
-                            }
-                            queueItem.setStatus(QueueItem.Status.FAILED);
-                            queueItem.setMessage(errorMessage);
-                            refreshQueue();
-                            processNextQueueItem();
-                        });
-                    }
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> {
-                    if (isRemovedActiveQueueItem(queueItem)) {
-                        finishRemovedActiveQueueItem(queueItem);
-                        return;
-                    }
-                    NotificationHelper.cancelNotification(getApplication(), 2001);
-                    queueItem.setStatus(QueueItem.Status.FAILED);
-                    queueItem.setMessage(errorMessage);
-                    refreshQueue();
-                    processNextQueueItem();
-                });
-            }
-
-            @Override
-            public void onProgressUpdate(int progress) {
-                handler.post(() -> {
-                    if (isRemovedActiveQueueItem(queueItem)) {
-                        return;
-                    }
-                    queueItem.setMessage(subtitleProgressMessage(progress));
-                    queueItem.setProgress(progress);
-                    refreshQueue();
-
-                    NotificationHelper.showProgressNotification(
-                            getApplication(),
-                            2001,
-                            "Generating Subtitles: " + queueItem.getDisplayName(),
-                            progress < 0 ? subtitleProgressMessage(progress) : subtitleProgressMessage(progress) + " " + progress + "%",
-                            progress
-                    );
-                });
-            }
-
-            @Override
-            public void onCancelled() {
-                handler.post(() -> {
-                    if (isRemovedActiveQueueItem(queueItem)) {
-                        finishRemovedActiveQueueItem(queueItem);
-                        return;
-                    }
-                    NotificationHelper.cancelNotification(getApplication(), 2001);
-                    queueItem.setStatus(QueueItem.Status.CANCELLED);
-                    queueItem.setMessage("Cancelled");
-                    activeQueueItem = null;
-                    queueRunning.setValue(false);
-                    refreshQueue();
-                });
-            }
-        });
-    }
-
-    private String subtitleProgressMessage(int progress) {
-        if (progress == SubtitleGenerator.PROGRESS_TRANSLATING) {
-            return "Translating subtitles...";
-        }
-        if (SubtitleGenerator.isScanningSpeechProgress(progress)) {
-            return "Detecting speech...";
-        }
-        if (progress == SubtitleGenerator.PROGRESS_DETECTING_LANGUAGE) {
-            return "Detecting language...";
-        }
-        if (progress == SubtitleGenerator.PROGRESS_PREPARING_AUDIO) {
-            return "Preparing audio...";
-        }
-        if (progress < 0) {
-            return "Extracting audio...";
-        }
-        return "Generating subtitles...";
-    }
-
-    /** Cancel whatever work a specific queue item is running (subtitle generation, export,
-     * translation, or shorts analysis), so the user can stop it from the row instead of the
-     * notification or the general stop button. */
     public void cancelQueueItem(QueueItem item) {
         if (item == null) return;
-        if (useTaskService()) {
-            runWhenTaskServiceReady(false, () -> taskService.cancelQueueItem(item));
-            return;
-        }
-        // Without the service only the in-process subtitle generation path is available.
-        cancelCurrentQueueItem();
+        runWhenTaskServiceReady(false, () -> taskService.cancelQueueItem(item));
     }
 
     public void cancelCurrentQueueItem() {
-        if (useTaskService()) {
-            runWhenTaskServiceReady(false, () -> taskService.cancelCurrentQueueItem());
-            return;
-        }
-        if (activeQueueItem != null) {
-            queueCancelRequested = true;
-            subtitleGenerator.cancelGeneration();
-            if (isRemovedActiveQueueItem(activeQueueItem)) {
-                finishRemovedActiveQueueItem(activeQueueItem);
-            } else {
-                activeQueueItem.setStatus(QueueItem.Status.CANCELLED);
-                activeQueueItem.setMessage("Cancelled");
-                activeQueueItem.setProgress(0);
-                queueStore.updateItem(activeQueueItem);
-                activeQueueItem = null;
-                queueCancelRequested = false;
-                queueRunning.setValue(false);
-                refreshQueue();
-            }
-        }
+        runWhenTaskServiceReady(false, () -> taskService.cancelCurrentQueueItem());
     }
 
     public void retryQueueItem(QueueItem item) {
-        shortsProjectStore.deleteForQueueItem(item.getId());
         item.setStatus(QueueItem.Status.PENDING);
         item.setProgress(0);
         item.setMessage("");
@@ -1734,7 +928,6 @@ public class MainViewModel extends AndroidViewModel {
         if (current != null) {
             removeQueueItemFromList(current, item);
             queueStore.deleteItem(item.getId());
-            shortsProjectStore.deleteForQueueItem(item.getId());
             queueItems.setValue(new ArrayList<>(current));
         }
         if (item == selectedQueueItem.getValue()) {
@@ -1772,7 +965,6 @@ public class MainViewModel extends AndroidViewModel {
                     }
                     removeQueueItemFromList(current, item);
                     queueStore.deleteItem(item.getId());
-                    shortsProjectStore.deleteForQueueItem(item.getId());
                     if (item == selectedQueueItem.getValue()) {
                         clearPreview();
                     }
@@ -1911,8 +1103,6 @@ public class MainViewModel extends AndroidViewModel {
         }
         return builder.toString();
     }
-
-    // --- Preview Screen API ---
 
     public void openQueueItemPreview(QueueItem item) {
         selectedQueueItem.setValue(item);
@@ -2083,59 +1273,28 @@ public class MainViewModel extends AndroidViewModel {
             return;
         }
 
-        if (useTaskService()) {
-            VoskModelInfo modelInfo = selectedModelInfo.getValue();
-            runWhenTaskServiceReady(true, () -> taskService.savePreviewSubtitles(entries, format, videoUri, outputDir, modelInfo, layerMode,
-                    new SubtitleGenerator.SubtitleSaveCallback() {
-                        @Override
-                        public void onSubtitlesSaved(String filePath) {
-                            handler.post(() -> {
-                                QueueItem qItem = selectedQueueItem.getValue();
-                                if (qItem != null) {
-                                    String f = format.toLowerCase(Locale.getDefault());
-                                    if ("srt".equals(f) && layerMode == SubtitleGenerator.SubtitleLayerMode.ORIGINAL) qItem.setSrtPath(filePath);
-                                    if ("vtt".equals(f) && layerMode == SubtitleGenerator.SubtitleLayerMode.ORIGINAL) qItem.setVttPath(filePath);
-                                    qItem.setOutputPath(filePath);
-                                    refreshQueue();
-                                }
-                                callback.onSubtitlesSaved(filePath);
-                            });
-                        }
-
-                        @Override
-                        public void onError(String errorMessage) {
-                            handler.post(() -> callback.onError(errorMessage));
-                        }
-                    }));
-            return;
-        }
-
-        subtitleGenerator.saveSubtitlesToFile(entries, format, videoUri, outputDir, layerMode, new SubtitleGenerator.SubtitleSaveCallback() {
-            @Override
-            public void onSubtitlesSaved(String filePath) {
-                handler.post(() -> {
-                    registerExport(filePath, ExportRecord.TYPE_SUBTITLE, videoUri, getDisplayNameHelper(videoUri),
-                            format.toLowerCase(Locale.getDefault()) + "-" + layerMode.name().toLowerCase(Locale.US) + "-subtitles", format);
-                    QueueItem qItem = selectedQueueItem.getValue();
-                    if (qItem != null) {
-                        String f = format.toLowerCase(Locale.getDefault());
-                        if ("srt".equals(f) && layerMode == SubtitleGenerator.SubtitleLayerMode.ORIGINAL) {
-                            qItem.setSrtPath(filePath);
-                        } else if ("vtt".equals(f) && layerMode == SubtitleGenerator.SubtitleLayerMode.ORIGINAL) {
-                            qItem.setVttPath(filePath);
-                        }
-                        qItem.setOutputPath(filePath);
-                        refreshQueue();
+        runWhenTaskServiceReady(true, () -> taskService.savePreviewSubtitles(entries, format, videoUri, outputDir, selectedModelInfo.getValue(), layerMode,
+                new SubtitleGenerator.SubtitleSaveCallback() {
+                    @Override
+                    public void onSubtitlesSaved(String filePath) {
+                        handler.post(() -> {
+                            QueueItem qItem = selectedQueueItem.getValue();
+                            if (qItem != null) {
+                                String f = format.toLowerCase(Locale.getDefault());
+                                if ("srt".equals(f) && layerMode == SubtitleGenerator.SubtitleLayerMode.ORIGINAL) qItem.setSrtPath(filePath);
+                                if ("vtt".equals(f) && layerMode == SubtitleGenerator.SubtitleLayerMode.ORIGINAL) qItem.setVttPath(filePath);
+                                qItem.setOutputPath(filePath);
+                                refreshQueue();
+                            }
+                            callback.onSubtitlesSaved(filePath);
+                        });
                     }
-                    callback.onSubtitlesSaved(filePath);
-                });
-            }
 
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> callback.onError(errorMessage));
-            }
-        });
+                    @Override
+                    public void onError(String errorMessage) {
+                        handler.post(() -> callback.onError(errorMessage));
+                    }
+                }));
     }
 
     public void exportVideoWithSubtitles(boolean burnSubtitles, String fontName, SubtitleGenerator.VideoExportCallback callback) {
@@ -2163,90 +1322,32 @@ public class MainViewModel extends AndroidViewModel {
             return;
         }
 
-        if (useTaskService()) {
-            SubtitleGenerator.ShortsSubtitleStyle shortsStyle = getSelectedShortsSubtitleStyle();
-            VoskModelInfo modelInfo = selectedModelInfo.getValue();
-            runWhenTaskServiceReady(true, () -> taskService.exportPreviewVideo(videoUri, entries, burnSubtitles, fontName,
-                    shortsStyle, forceMp4SoftSubtitles, outputDir, modelInfo, layerMode, new SubtitleGenerator.VideoExportCallback() {
-                        @Override
-                        public void onVideoExported(String filePath) {
-                            handler.post(() -> {
-                                QueueItem qItem = selectedQueueItem.getValue();
-                                if (qItem != null) {
-                                    if (burnSubtitles) qItem.setHardVideoPath(filePath);
-                                    else qItem.setSoftVideoPath(filePath);
-                                    refreshQueue();
-                                }
-                                callback.onVideoExported(filePath);
-                            });
-                        }
-
-                        @Override
-                        public void onError(String errorMessage) {
-                            handler.post(() -> callback.onError(errorMessage));
-                        }
-
-                        @Override
-                        public void onProgressUpdate(int progress) {
-                            handler.post(() -> callback.onProgressUpdate(progress));
-                        }
-                    }));
-            return;
-        }
-
         SubtitleGenerator.ShortsSubtitleStyle shortsStyle = getSelectedShortsSubtitleStyle();
-        subtitleGenerator.exportVideoWithSubtitles(videoUri, entries, burnSubtitles, fontName, shortsStyle,
-                forceMp4SoftSubtitles, outputDir, layerMode, new SubtitleGenerator.VideoExportCallback() {
-            @Override
-            public void onVideoExported(String filePath) {
-                handler.post(() -> {
-                    registerExport(filePath, ExportRecord.TYPE_VIDEO, videoUri, getDisplayNameHelper(videoUri),
-                            (burnSubtitles ? "hard-" : "soft-") + layerMode.name().toLowerCase(Locale.US) + "-subtitles",
-                            filePath.toLowerCase(Locale.getDefault()).endsWith(".mkv") ? "mkv" : "mp4");
-                    QueueItem qItem = selectedQueueItem.getValue();
-                    if (qItem != null) {
-                        if (burnSubtitles) {
-                            qItem.setHardVideoPath(filePath);
-                        } else {
-                            qItem.setSoftVideoPath(filePath);
-                        }
-                        refreshQueue();
+        runWhenTaskServiceReady(true, () -> taskService.exportPreviewVideo(videoUri, entries, burnSubtitles, fontName,
+                shortsStyle, forceMp4SoftSubtitles, outputDir, selectedModelInfo.getValue(), layerMode, new SubtitleGenerator.VideoExportCallback() {
+                    @Override
+                    public void onVideoExported(String filePath) {
+                        handler.post(() -> {
+                            QueueItem qItem = selectedQueueItem.getValue();
+                            if (qItem != null) {
+                                if (burnSubtitles) qItem.setHardVideoPath(filePath);
+                                else qItem.setSoftVideoPath(filePath);
+                                refreshQueue();
+                            }
+                            callback.onVideoExported(filePath);
+                        });
                     }
-                    
-                    NotificationHelper.cancelNotification(getApplication(), 3001);
-                    NotificationHelper.showSuccessNotification(
-                            getApplication(),
-                            3001,
-                            "Video Export Complete",
-                            "Video exported successfully."
-                    );
-                    
-                    callback.onVideoExported(filePath);
-                });
-            }
 
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> {
-                    NotificationHelper.cancelNotification(getApplication(), 3001);
-                    callback.onError(errorMessage);
-                });
-            }
+                    @Override
+                    public void onError(String errorMessage) {
+                        handler.post(() -> callback.onError(errorMessage));
+                    }
 
-            @Override
-            public void onProgressUpdate(int progress) {
-                handler.post(() -> {
-                    NotificationHelper.showProgressNotification(
-                            getApplication(),
-                            3001,
-                            "Exporting Video",
-                            progress + "%",
-                            progress
-                    );
-                    callback.onProgressUpdate(progress);
-                });
-            }
-        });
+                    @Override
+                    public void onProgressUpdate(int progress) {
+                        handler.post(() -> callback.onProgressUpdate(progress));
+                    }
+                }));
     }
 
     private SubtitleGenerator.ShortsSubtitleStyle getSelectedShortsSubtitleStyle() {
@@ -2287,79 +1388,15 @@ public class MainViewModel extends AndroidViewModel {
             callback.onError("No subtitles available to translate");
             return;
         }
-        if (useTaskService()) {
-            String sourceLanguage = settingsPrefs.getString(KEY_TRANSLATION_SOURCE_LANGUAGE, "auto");
-            if ("auto".equalsIgnoreCase(sourceLanguage) && !item.getTranslationSourceLanguage().isEmpty()) {
-                sourceLanguage = item.getTranslationSourceLanguage();
-            }
-            String effectiveSourceLanguage = sourceLanguage;
-            runWhenTaskServiceReady(true, () -> taskService.translateQueueItem(item,
-                    effectiveSourceLanguage,
-                    settingsPrefs.getString(KEY_TRANSLATION_TARGET_LANGUAGE, "en"),
-                    callback));
-            return;
-        }
-
-        item.setStatus(QueueItem.Status.TRANSLATING);
-        item.setProgress(-1);
-        item.setMessage("Translating subtitles...");
-        item.setTranslationStatus("translating");
-        refreshQueue();
-
-        subtitleGenerator.setTranslationSettings(true,
-                effectiveTranslationSourceFor(item),
-                settingsPrefs.getString(KEY_TRANSLATION_TARGET_LANGUAGE, "en"));
-        subtitleGenerator.translateExistingSubtitles(item.getSubtitles(), new SubtitleGenerator.TranslationCallback() {
-            @Override
-            public void onTranslated(List<SubtitleGenerator.SubtitleEntry> subtitleEntries, String sourceLanguage, String targetLanguage) {
-                handler.post(() -> {
-                    item.setSubtitles(subtitleEntries);
-                    item.setTranslationSourceLanguage(sourceLanguage);
-                    item.setTranslationTargetLanguage(targetLanguage);
-                    item.setTranslationStatus("translated");
-                    item.setStatus(QueueItem.Status.COMPLETED);
-                    item.setProgress(100);
-                    item.setMessage("Translated subtitles");
-                    item.setPreviewText(getPreviewTextHelper(subtitleEntries));
-                    QueueItem selected = selectedQueueItem.getValue();
-                    if (selected != null && selected.getId() == item.getId()) {
-                        MainViewModel.this.subtitleEntries.setValue(new ArrayList<>(subtitleEntries));
-                    }
-                    refreshQueue();
-                    callback.onTranslated(subtitleEntries, sourceLanguage, targetLanguage);
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> {
-                    item.setStatus(QueueItem.Status.COMPLETED);
-                    item.setProgress(100);
-                    item.setTranslationStatus("failed");
-                    item.setMessage("Translation failed: " + errorMessage);
-                    refreshQueue();
-                    callback.onError(errorMessage);
-                });
-            }
-
-            @Override
-            public void onProgressUpdate(int progress) {
-                handler.post(() -> {
-                    item.setProgress(progress);
-                    item.setMessage(progress < 0 ? "Translating subtitles..." : "Translating subtitles... " + progress + "%");
-                    refreshQueue();
-                    callback.onProgressUpdate(progress);
-                });
-            }
-        });
-    }
-
-    private String effectiveTranslationSourceFor(QueueItem item) {
         String sourceLanguage = settingsPrefs.getString(KEY_TRANSLATION_SOURCE_LANGUAGE, "auto");
-        if ("auto".equalsIgnoreCase(sourceLanguage) && item != null && !item.getTranslationSourceLanguage().isEmpty()) {
-            return item.getTranslationSourceLanguage();
+        if ("auto".equalsIgnoreCase(sourceLanguage) && !item.getTranslationSourceLanguage().isEmpty()) {
+            sourceLanguage = item.getTranslationSourceLanguage();
         }
-        return sourceLanguage;
+        String effectiveSourceLanguage = sourceLanguage;
+        runWhenTaskServiceReady(true, () -> taskService.translateQueueItem(item,
+                effectiveSourceLanguage,
+                settingsPrefs.getString(KEY_TRANSLATION_TARGET_LANGUAGE, "en"),
+                callback));
     }
 
     public void saveSubtitlesForQueueItem(QueueItem item, String format, File outputDir,
@@ -2376,48 +1413,7 @@ public class MainViewModel extends AndroidViewModel {
             callback.onError("No video or subtitles available to save");
             return;
         }
-
-        if (useTaskService()) {
-            VoskModelInfo modelInfo = selectedModelInfo.getValue();
-            runWhenTaskServiceReady(true, () -> taskService.saveSubtitlesForQueueItem(item, format, outputDir, modelInfo, layerMode, callback));
-            return;
-        }
-
-        item.setStatus(QueueItem.Status.EXPORTING);
-        item.setProgress(0);
-        item.setMessage("Saving subtitles...");
-        refreshQueue();
-
-        subtitleGenerator.saveSubtitlesToFile(entries, format, videoUri, outputDir, layerMode, new SubtitleGenerator.SubtitleSaveCallback() {
-            @Override
-            public void onSubtitlesSaved(String filePath) {
-                handler.post(() -> {
-                    registerExport(filePath, ExportRecord.TYPE_SUBTITLE, videoUri, item.getDisplayName(),
-                            format.toLowerCase(Locale.getDefault()) + "-" + layerMode.name().toLowerCase(Locale.US) + "-subtitles", format);
-                    String f = format.toLowerCase(Locale.getDefault());
-                    if ("srt".equals(f) && layerMode == SubtitleGenerator.SubtitleLayerMode.ORIGINAL) {
-                        item.setSrtPath(filePath);
-                    } else if ("vtt".equals(f) && layerMode == SubtitleGenerator.SubtitleLayerMode.ORIGINAL) {
-                        item.setVttPath(filePath);
-                    }
-                    item.setStatus(QueueItem.Status.COMPLETED);
-                    item.setProgress(100);
-                    item.setMessage("Subtitles saved: " + filePath);
-                    refreshQueue();
-                    callback.onSubtitlesSaved(filePath);
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> {
-                    item.setStatus(QueueItem.Status.COMPLETED);
-                    item.setMessage("Failed to save: " + errorMessage);
-                    refreshQueue();
-                    callback.onError(errorMessage);
-                });
-            }
-        });
+        runWhenTaskServiceReady(true, () -> taskService.saveSubtitlesForQueueItem(item, format, outputDir, selectedModelInfo.getValue(), layerMode, callback));
     }
 
     public void exportVideoForQueueItem(QueueItem item, boolean burnSubtitles, String fontName, SubtitleGenerator.VideoExportCallback callback) {
@@ -2448,82 +1444,9 @@ public class MainViewModel extends AndroidViewModel {
             return;
         }
 
-        if (useTaskService()) {
-            SubtitleGenerator.ShortsSubtitleStyle shortsStyle = getShortsSubtitleStyle(item);
-            VoskModelInfo modelInfo = selectedModelInfo.getValue();
-            runWhenTaskServiceReady(true, () -> taskService.exportVideoForQueueItem(item, burnSubtitles, fontName,
-                    shortsStyle, forceMp4SoftSubtitles, outputDir, modelInfo, layerMode, callback));
-            return;
-        }
-
-        item.setStatus(QueueItem.Status.EXPORTING);
-        item.setProgress(-1);
-        item.setMessage("Exporting video...");
-        refreshQueue();
-
         SubtitleGenerator.ShortsSubtitleStyle shortsStyle = getShortsSubtitleStyle(item);
-        subtitleGenerator.exportVideoWithSubtitles(videoUri, entries, burnSubtitles, fontName, shortsStyle,
-                forceMp4SoftSubtitles, outputDir, layerMode, new SubtitleGenerator.VideoExportCallback() {
-            @Override
-            public void onVideoExported(String filePath) {
-                handler.post(() -> {
-                    registerExport(filePath, ExportRecord.TYPE_VIDEO, videoUri, item.getDisplayName(),
-                            (burnSubtitles ? "hard-" : "soft-") + layerMode.name().toLowerCase(Locale.US) + "-subtitles",
-                            filePath.toLowerCase(Locale.getDefault()).endsWith(".mkv") ? "mkv" : "mp4");
-                    if (burnSubtitles) {
-                        item.setHardVideoPath(filePath);
-                    } else {
-                        item.setSoftVideoPath(filePath);
-                    }
-                    item.setStatus(QueueItem.Status.COMPLETED);
-                    item.setProgress(100);
-                    item.setMessage("Video exported: " + filePath);
-                    refreshQueue();
-                    
-                    NotificationHelper.cancelNotification(getApplication(), 3001);
-                    NotificationHelper.showSuccessNotification(
-                            getApplication(),
-                            3001,
-                            "Video Export Complete",
-                            "Video exported successfully: " + item.getDisplayName()
-                    );
-                    
-                    callback.onVideoExported(filePath);
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> {
-                    NotificationHelper.cancelNotification(getApplication(), 3001);
-                    item.setStatus(QueueItem.Status.COMPLETED);
-                    item.setMessage("Failed to export: " + errorMessage);
-                    refreshQueue();
-                    callback.onError(errorMessage);
-                });
-            }
-
-            @Override
-            public void onProgressUpdate(int progress) {
-                handler.post(() -> {
-                    if (progress < 0) {
-                        item.setMessage("Exporting video...");
-                    }
-                    item.setProgress(progress);
-                    refreshQueue();
-                    
-                    NotificationHelper.showProgressNotification(
-                            getApplication(),
-                            3001,
-                            "Exporting Video: " + item.getDisplayName(),
-                            progress + "%",
-                            progress
-                    );
-                    
-                    callback.onProgressUpdate(progress);
-                });
-            }
-        });
+        runWhenTaskServiceReady(true, () -> taskService.exportVideoForQueueItem(item, burnSubtitles, fontName,
+                shortsStyle, forceMp4SoftSubtitles, outputDir, selectedModelInfo.getValue(), layerMode, callback));
     }
 
     public void batchSaveSubtitles(String format, SubtitleGenerator.SubtitleSaveCallback callback) {
@@ -2559,38 +1482,7 @@ public class MainViewModel extends AndroidViewModel {
             return;
         }
 
-        if (useTaskService()) {
-            VoskModelInfo modelInfo = selectedModelInfo.getValue();
-            runWhenTaskServiceReady(true, () -> taskService.batchSaveSubtitles(completedItems, format, outputDir, modelInfo, callback));
-            return;
-        }
-
-        batchSaveNext(completedItems, 0, format, outputDir, callback);
-    }
-
-    private void batchSaveNext(List<QueueItem> items, int index, String format, File outputDir,
-                               SubtitleGenerator.SubtitleSaveCallback callback) {
-        if (index >= items.size()) {
-            callback.onSubtitlesSaved("All subtitles exported successfully!");
-            return;
-        }
-
-        QueueItem item = items.get(index);
-        saveSubtitlesForQueueItem(item, format, outputDir, new SubtitleGenerator.SubtitleSaveCallback() {
-            @Override
-            public void onSubtitlesSaved(String filePath) {
-                handler.post(() -> {
-                    batchSaveNext(items, index + 1, format, outputDir, callback);
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> {
-                    batchSaveNext(items, index + 1, format, outputDir, callback);
-                });
-            }
-        });
+        runWhenTaskServiceReady(true, () -> taskService.batchSaveSubtitles(completedItems, format, outputDir, selectedModelInfo.getValue(), callback));
     }
 
     public void batchExportVideos(boolean burnSubtitles, String fontName, SubtitleGenerator.VideoExportCallback callback) {
@@ -2627,44 +1519,8 @@ public class MainViewModel extends AndroidViewModel {
             return;
         }
 
-        if (useTaskService()) {
-            VoskModelInfo modelInfo = selectedModelInfo.getValue();
-            runWhenTaskServiceReady(true, () -> taskService.batchExportVideos(completedItems, burnSubtitles, fontName,
-                    outputDir, modelInfo, this::getShortsSubtitleStyle, callback));
-            return;
-        }
-
-        batchExportNext(completedItems, 0, burnSubtitles, fontName, outputDir, callback);
-    }
-
-    private void batchExportNext(List<QueueItem> items, int index, boolean burnSubtitles, String fontName,
-                                 File outputDir, SubtitleGenerator.VideoExportCallback callback) {
-        if (index >= items.size()) {
-            callback.onVideoExported("All videos exported successfully!");
-            return;
-        }
-
-        QueueItem item = items.get(index);
-        exportVideoForQueueItem(item, burnSubtitles, fontName, false, outputDir, new SubtitleGenerator.VideoExportCallback() {
-            @Override
-            public void onVideoExported(String filePath) {
-                handler.post(() -> {
-                    batchExportNext(items, index + 1, burnSubtitles, fontName, outputDir, callback);
-                });
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                handler.post(() -> {
-                    batchExportNext(items, index + 1, burnSubtitles, fontName, outputDir, callback);
-                });
-            }
-
-            @Override
-            public void onProgressUpdate(int progress) {
-                // Handled inside exportVideoForQueueItem
-            }
-        });
+        runWhenTaskServiceReady(true, () -> taskService.batchExportVideos(completedItems, burnSubtitles, fontName,
+                outputDir, selectedModelInfo.getValue(), this::getShortsSubtitleStyle, callback));
     }
 
     private String getDisplayNameHelper(Uri uri) {
@@ -2680,7 +1536,6 @@ public class MainViewModel extends AndroidViewModel {
 
     @Override
     protected void onCleared() {
-        finishModelProbe();
         if (taskServiceBound && taskService != null) {
             taskService.removeListener(taskListener);
             getApplication().unbindService(taskServiceConnection);
@@ -2689,7 +1544,6 @@ public class MainViewModel extends AndroidViewModel {
             taskService = null;
         }
         stopRamUsagePolling();
-        shortsProjectStore.close();
         super.onCleared();
     }
 
