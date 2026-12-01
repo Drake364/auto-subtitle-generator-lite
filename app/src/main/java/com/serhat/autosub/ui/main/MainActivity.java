@@ -31,7 +31,6 @@ import com.serhat.autosub.core.DebugLog;
 import com.serhat.autosub.databinding.ActivityMainBinding;
 import com.serhat.autosub.exports.ExportsFragment;
 import com.serhat.autosub.models.ModelsFragment;
-import com.serhat.autosub.shorts.ShortsReviewFragment;
 import com.serhat.autosub.ui.common.AppOptionDialog;
 import com.serhat.autosub.ui.generate.GenerateFragment;
 import com.serhat.autosub.ui.preview.PreviewFragment;
@@ -82,10 +81,8 @@ public class MainActivity extends AppCompatActivity {
         setupNavigation();
         observeViewModel();
 
-        // Initialize speech model load on startup
         viewModel.initializeSelectedModel();
 
-        // Default screen
         if (savedInstanceState == null) {
             viewModel.setActiveNavigationTab(R.id.nav_generate);
         }
@@ -179,16 +176,9 @@ public class MainActivity extends AppCompatActivity {
                 viewModel.consumeNavigateToPreviewTrigger();
             }
         });
-        viewModel.getNavigateToShortsTrigger().observe(this, trigger -> {
-            if (Boolean.TRUE.equals(trigger)) {
-                navigateToShortsReview();
-                viewModel.consumeNavigateToShortsTrigger();
-            }
-        });
     }
 
     private void navigateToTab(int itemId) {
-        // Clear back stack when switching primary tabs to keep navigation linear and clean
         getSupportFragmentManager().popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
 
         FragmentManager fm = getSupportFragmentManager();
@@ -204,7 +194,6 @@ public class MainActivity extends AppCompatActivity {
         Fragment exports = fm.findFragmentByTag(exportsTag);
         Fragment settings = fm.findFragmentByTag(settingsTag);
 
-        // Hide all first
         if (generate != null) transaction.hide(generate);
         if (models != null) transaction.hide(models);
         if (exports != null) transaction.hide(exports);
@@ -274,19 +263,6 @@ public class MainActivity extends AppCompatActivity {
                 .addToBackStack("preview")
                 .commit();
     }
-
-    private void navigateToShortsReview() {
-        binding.toolbar.setTitle("Shorts Review");
-        FragmentManager fm = getSupportFragmentManager();
-        Fragment active = fm.findFragmentByTag("generate");
-        androidx.fragment.app.FragmentTransaction transaction = fm.beginTransaction();
-        if (active != null && !active.isHidden()) transaction.hide(active);
-        transaction.add(R.id.contentHost, new ShortsReviewFragment(), "shorts_review")
-                .addToBackStack("shorts_review")
-                .commit();
-    }
-
-    // --- Toolbar Options Menu ---
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
@@ -441,8 +417,6 @@ public class MainActivity extends AppCompatActivity {
             return 0;
         }
     }
-
-    // --- Resolver Helpers ---
 
     private String getDisplayName(Uri uri) {
         try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
