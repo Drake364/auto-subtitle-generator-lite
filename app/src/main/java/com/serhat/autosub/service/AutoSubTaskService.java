@@ -31,13 +31,13 @@ import com.serhat.autosub.models.VoskModelInfo;
 import com.serhat.autosub.models.VoskModelManager;
 import com.serhat.autosub.queue.QueueItem;
 import com.serhat.autosub.queue.QueueStore;
-import com.serhat.autosub.shorts.ShortsAnalysisRequest;
-import com.serhat.autosub.shorts.ShortsCandidate;
-import com.serhat.autosub.shorts.ShortsLlmEngine;
-import com.serhat.autosub.shorts.ShortsLlmEngineFactory;
-import com.serhat.autosub.shorts.ShortsProject;
-import com.serhat.autosub.shorts.ShortsProjectStore;
-import com.serhat.autosub.shorts.ShortsTranscriptAnalyzer;
+// import com.serhat.autosub.shorts.ShortsAnalysisRequest; // REMOVIDO
+// import com.serhat.autosub.shorts.ShortsCandidate; // REMOVIDO
+// import com.serhat.autosub.shorts.ShortsLlmEngine; // REMOVIDO
+// import com.serhat.autosub.shorts.ShortsLlmEngineFactory; // REMOVIDO
+// import com.serhat.autosub.shorts.ShortsProject; // REMOVIDO
+// import com.serhat.autosub.shorts.ShortsProjectStore; // REMOVIDO
+// import com.serhat.autosub.shorts.ShortsTranscriptAnalyzer; // REMOVIDO
 import com.serhat.autosub.subtitles.SubtitleGenerator;
 import com.serhat.autosub.ui.main.MainActivity;
 
@@ -58,8 +58,8 @@ public class AutoSubTaskService extends Service {
         void onCatalogShouldRefresh();
         default void onGemmaStateChanged(boolean installed, boolean downloading, int progress,
                                          String speed, String eta, boolean paused, String error) {}
-        default void onShortsProjectChanged(ShortsProject project, String error) {}
-        default void onShortsExportCompleted(String filePath) {}
+        // default void onShortsProjectChanged(ShortsProject project, String error) {} // REMOVIDO
+        // default void onShortsExportCompleted(String filePath) {} // REMOVIDO
     }
 
     public static final String ACTION_CANCEL_MEDIA = "com.serhat.autosub.CANCEL_MEDIA";
@@ -96,14 +96,14 @@ public class AutoSubTaskService extends Service {
     private QueueStore queueStore;
     private ExportStore exportStore;
     private GemmaModelManager gemmaModelManager;
-    private ShortsProjectStore shortsProjectStore;
+    // private ShortsProjectStore shortsProjectStore; // REMOVIDO
     private android.content.SharedPreferences settingsPrefs;
 
     private VoskModelManager.DownloadTask activeDownloadTask;
     private GemmaModelManager.DownloadTask activeGemmaDownloadTask;
-    private ShortsLlmEngine activeShortsEngine;
-    private boolean shortsAnalyzing;
-    private boolean shortsExportCancelRequested;
+    // private ShortsLlmEngine activeShortsEngine; // REMOVIDO
+    // private boolean shortsAnalyzing; // REMOVIDO
+    // private boolean shortsExportCancelRequested; // REMOVIDO
     private int gemmaDownloadProgress;
     private String gemmaDownloadSpeed = "";
     private String gemmaDownloadEta = "";
@@ -144,7 +144,7 @@ public class AutoSubTaskService extends Service {
         queueStore = new QueueStore(this);
         exportStore = new ExportStore(this);
         gemmaModelManager = new GemmaModelManager(this);
-        shortsProjectStore = new ShortsProjectStore(this);
+        // shortsProjectStore = new ShortsProjectStore(this); // REMOVIDO
         if (!gemmaModelManager.isInstalled() && gemmaModelManager.getPartialFile().length() > 0) {
             gemmaDownloadPaused = true;
             gemmaDownloadProgress = (int) Math.min(99,
@@ -199,10 +199,10 @@ public class AutoSubTaskService extends Service {
             activeDownloadTask.cancel();
         }
         if (activeGemmaDownloadTask != null) activeGemmaDownloadTask.cancel();
-        if (activeShortsEngine != null) activeShortsEngine.close();
+        // if (activeShortsEngine != null) activeShortsEngine.close(); // REMOVIDO
         releaseMediaWakeLock();
         subtitleGenerator.release();
-        shortsProjectStore.close();
+        // shortsProjectStore.close(); // REMOVIDO
         super.onDestroy();
     }
 
@@ -527,210 +527,7 @@ public class AutoSubTaskService extends Service {
         }
     }
 
-    public ShortsProject getShortsProject(long queueItemId) { return shortsProjectStore.loadForQueueItem(queueItemId); }
-
-    public void saveShortsProject(ShortsProject project) {
-        shortsProjectStore.save(project);
-        publishShortsProject(project, "");
-    }
-
-    public void analyzeShorts(QueueItem item, int desiredCount, int minSeconds, int maxSeconds,
-                              String focusPrompt, boolean preferGpu, boolean enableThinking) {
-        if (shortsAnalyzing) { publishShortsProject(null, "Shorts analysis is already running"); return; }
-        if (!ShortsLlmEngineFactory.isSupported()) { publishShortsProject(null, "AI Shorts requires Android 12 or newer"); return; }
-        if (!gemmaModelManager.isInstalled()) { publishShortsProject(null, "Download Gemma 4 E2B from Models first"); return; }
-        if (item == null || item.getSubtitles() == null || item.getSubtitles().isEmpty()) {
-            publishShortsProject(null, "Generate subtitles for this video first"); return;
-        }
-        if (queueRunning || batchRunning) { publishShortsProject(null, "Wait for the current media task to finish"); return; }
-
-        QueueItem.Status previousStatus = item.getStatus();
-        int previousProgress = item.getProgress();
-        String previousMessage = item.getMessage();
-        shortsAnalyzing = true;
-        DebugLog.i(SHORTS_TAG, "Service analysis requested: queueItemId=" + item.getId() +
-                ", subtitleEntries=" + item.getSubtitles().size() + ", requestedClips=" + desiredCount +
-                ", durationRange=" + minSeconds + "-" + maxSeconds + "s, focusProvided=" +
-                (focusPrompt != null && !focusPrompt.trim().isEmpty()) +
-                ", backendPreference=" + (preferGpu ? "GPU" : "CPU") +
-                ", thinking=" + enableThinking);
-        modelReady = false;
-        modelLoading = false;
-        generalStatusText = "Gemma is analyzing the transcript...";
-        modelStatusText = "Speech model temporarily unloaded to free memory";
-        subtitleGenerator.unloadModel();
-        publishModelState();
-        updateShortsAnalysisQueueItem(item, "Preparing the local Shorts editor...");
-        beginForeground(AutoSubTaskState.TaskType.GEMMA_MODEL_LOAD,
-                "Loading Gemma 4 E2B", "Preparing the local Shorts editor...", -1, item.getId());
-        ShortsAnalysisRequest request = new ShortsAnalysisRequest(item.getId(), item.getSubtitles(),
-                desiredCount, minSeconds, maxSeconds, focusPrompt);
-        new Thread(() -> {
-            ShortsProject project = null;
-            String error = "";
-            try {
-                int estimatedTokens = ShortsTranscriptAnalyzer.estimateTranscriptTokens(request.getSubtitles());
-                int maxContextTokens = Math.max(8192, Math.min(32768, estimatedTokens + 4000));
-                activeShortsEngine = ShortsLlmEngineFactory.create(this, preferGpu);
-                activeShortsEngine.setThinkingEnabled(enableThinking);
-                activeShortsEngine.initialize(gemmaModelManager.getModelFile(), maxContextTokens);
-                handler.post(() -> {
-                    updateShortsAnalysisQueueItem(item, "Analyzing the complete transcript...");
-                    beginForeground(AutoSubTaskState.TaskType.SHORTS_ANALYSIS,
-                            "Finding Shorts", "Analyzing the complete transcript...", -1, item.getId());
-                });
-                ShortsTranscriptAnalyzer analyzer = new ShortsTranscriptAnalyzer(activeShortsEngine);
-                List<ShortsCandidate> candidates = analyzer.analyze(request, (progress, message) ->
-                        handler.post(() -> {
-                            updateShortsAnalysisQueueItem(item, message);
-                            publishState(new AutoSubTaskState(AutoSubTaskState.TaskType.SHORTS_ANALYSIS,
-                                    "Finding Shorts", message, -1, item.getId(), null, "", "", false,
-                                    false, queuedDownloadIds()));
-                        }));
-                project = new ShortsProject(item.getId(), request.getFocusPrompt(), request.getDesiredCount(),
-                        request.getMinDurationSeconds(), request.getMaxDurationSeconds());
-                project.setCandidates(candidates);
-                shortsProjectStore.save(project);
-                if (candidates.isEmpty()) error = "Gemma did not return any valid clips";
-            } catch (Throwable e) {
-                DebugLog.e(SHORTS_TAG, "Service analysis failed: " + e.getMessage(), e);
-                error = e.getMessage() == null ? "Shorts analysis failed" : e.getMessage();
-            } finally {
-                if (activeShortsEngine != null) activeShortsEngine.close();
-                activeShortsEngine = null;
-            }
-            ShortsProject finalProject = project;
-            String finalError = error;
-            handler.post(() -> {
-                DebugLog.i(SHORTS_TAG, "Service analysis finished: candidates=" +
-                        (finalProject == null ? 0 : finalProject.getCandidates().size()) +
-                        ", error=" + (finalError.isEmpty() ? "none" : finalError));
-                item.setStatus(previousStatus);
-                item.setProgress(previousProgress);
-                item.setMessage(previousMessage);
-                publishQueueItems(item);
-                shortsAnalyzing = false;
-                publishShortsProject(finalProject, finalError);
-                currentState = AutoSubTaskState.idle(false, queuedDownloadIds());
-                initializeSelectedModel(true);
-            });
-        }, "shorts-analysis").start();
-    }
-
-    private void updateShortsAnalysisQueueItem(QueueItem item, String message) {
-        item.setStatus(QueueItem.Status.ANALYZING_SHORTS);
-        item.setProgress(-1);
-        item.setMessage(message == null || message.trim().isEmpty() ? "Finding Shorts..." : message);
-        publishQueueItems(item);
-    }
-
-    public void cancelShortsAnalysis() { if (activeShortsEngine != null) activeShortsEngine.cancel(); }
-
-    private void publishShortsProject(ShortsProject project, String error) {
-        for (Listener listener : new ArrayList<>(listeners)) {
-            listener.onShortsProjectChanged(project, error == null ? "" : error);
-        }
-    }
-
-    public void exportShorts(QueueItem item, ShortsProject project, File outputDir) {
-        if (item == null || project == null || batchRunning || queueRunning) {
-            publishShortsProject(project, "Wait for the current media task to finish");
-            return;
-        }
-        List<ShortsCandidate> selected = new ArrayList<>();
-        for (ShortsCandidate candidate : project.getCandidates()) if (candidate.isSelected()) selected.add(candidate);
-        if (selected.isEmpty()) { publishShortsProject(project, "Select at least one clip"); return; }
-        batchRunning = true;
-        shortsExportCancelRequested = false;
-        beginForeground(AutoSubTaskState.TaskType.SHORTS_EXPORT, "Exporting Shorts", "Preparing clips...", 0);
-        exportNextShort(item, project, selected, 0, outputDir);
-    }
-
-    public void exportPhraseMontage(QueueItem item, ShortsProject project, File outputDir,
-                                    SubtitleGenerator.VideoExportCallback callback) {
-        if (item == null || project == null || !project.isPhraseMontage()) {
-            callback.onError("No phrase montage is ready");
-            return;
-        }
-        if (batchRunning || queueRunning || shortsAnalyzing) {
-            callback.onError("Wait for the current media task to finish");
-            return;
-        }
-        batchRunning = true;
-        for (ShortsCandidate candidate : project.getCandidates()) {
-            if (candidate.isSelected()) {
-                candidate.setRenderState(ShortsCandidate.RenderState.RENDERING);
-                candidate.setErrorMessage("");
-            }
-        }
-        shortsProjectStore.save(project);
-        publishShortsProject(project, "");
-        item.setStatus(QueueItem.Status.EXPORTING);
-        item.setProgress(-1);
-        item.setMessage("Creating phrase montage...");
-        queueStore.updateItem(item);
-        publishQueueItems();
-        beginForeground(AutoSubTaskState.TaskType.SHORTS_EXPORT,
-                "Creating phrase montage", "Finding and joining every match...", -1, item.getId());
-
-        subtitleGenerator.exportPhraseMontage(item.getVideoUri(), project.getCandidates(),
-                project.getPhrase(), outputDir, new SubtitleGenerator.VideoExportCallback() {
-                    @Override public void onVideoExported(String filePath) {
-                        handler.post(() -> {
-                            batchRunning = false;
-                            registerExport(filePath, ExportRecord.TYPE_VIDEO, item.getVideoUri(),
-                                    item.getDisplayName(), "phrase-montage", "mp4", selectedModelInfo);
-                            for (ShortsCandidate candidate : project.getCandidates()) {
-                                if (candidate.isSelected()) {
-                                    candidate.setRenderState(ShortsCandidate.RenderState.EXPORTED);
-                                    candidate.setOutputPath(filePath);
-                                }
-                            }
-                            shortsProjectStore.save(project);
-                            publishShortsProject(project, "");
-                            item.setStatus(QueueItem.Status.COMPLETED);
-                            item.setProgress(100);
-                            item.setOutputPath(filePath);
-                            item.setMessage("Phrase montage exported: " + filePath);
-                            queueStore.updateItem(item);
-                            publishQueueItems();
-                            showSuccessNotificationIfEnabled(2041, "Phrase montage ready",
-                                    item.getDisplayName());
-                            publishIdleStateIfNoWork();
-                            callback.onVideoExported(filePath);
-                        });
-                    }
-
-                    @Override public void onError(String errorMessage) {
-                        handler.post(() -> {
-                            batchRunning = false;
-                            for (ShortsCandidate candidate : project.getCandidates()) {
-                                if (candidate.isSelected()) {
-                                    candidate.setRenderState(ShortsCandidate.RenderState.FAILED);
-                                    candidate.setErrorMessage(errorMessage);
-                                }
-                            }
-                            shortsProjectStore.save(project);
-                            publishShortsProject(project, errorMessage);
-                            item.setStatus(QueueItem.Status.COMPLETED);
-                            item.setProgress(100);
-                            item.setMessage(errorMessage);
-                            queueStore.updateItem(item);
-                            publishQueueItems();
-                            publishIdleStateIfNoWork();
-                            callback.onError(errorMessage);
-                        });
-                    }
-
-                    @Override public void onProgressUpdate(int progress) {
-                        handler.post(() -> {
-                            item.setProgress(progress < 100 ? -1 : 100);
-                            publishQueueItems(item);
-                            callback.onProgressUpdate(progress < 100 ? -1 : 100);
-                        });
-                    }
-                });
-    }
+    // BLOCO DE SHORTS REMOVIDO AQUI
 
     public void exportCondensedQueueItem(QueueItem item, boolean useVad, File outputDir,
                                          SubtitleGenerator.VideoExportCallback callback) {
@@ -746,7 +543,7 @@ public class AutoSubTaskService extends Service {
             callback.onError("Generate subtitles for this video first");
             return;
         }
-        if (batchRunning || queueRunning || shortsAnalyzing) {
+        if (batchRunning || queueRunning) { // shortsAnalyzing removed from condition
             callback.onError("Wait for the current media task to finish");
             return;
         }
@@ -812,82 +609,6 @@ public class AutoSubTaskService extends Service {
                 });
     }
 
-    private void exportNextShort(QueueItem item, ShortsProject project, List<ShortsCandidate> selected,
-                                 int index, File outputDir) {
-        if (shortsExportCancelRequested) {
-            batchRunning = false;
-            shortsExportCancelRequested = false;
-            shortsProjectStore.save(project);
-            publishShortsProject(project, "Export cancelled");
-            publishIdleStateIfNoWork();
-            return;
-        }
-        if (index >= selected.size()) {
-            batchRunning = false;
-            shortsProjectStore.save(project);
-            publishShortsProject(project, "");
-            showSuccessNotificationIfEnabled(2040, "Shorts exported", selected.size() + " clips are ready in Exports");
-            String completedPath = "";
-            for (ShortsCandidate candidate : selected) {
-                if (candidate.getOutputPath() != null && !candidate.getOutputPath().isEmpty()) {
-                    completedPath = candidate.getOutputPath();
-                }
-            }
-            if (!completedPath.isEmpty()) {
-                for (Listener listener : new ArrayList<>(listeners)) {
-                    listener.onShortsExportCompleted(completedPath);
-                }
-            }
-            publishIdleStateIfNoWork();
-            return;
-        }
-        ShortsCandidate candidate = selected.get(index);
-        candidate.setRenderState(ShortsCandidate.RenderState.RENDERING);
-        candidate.setErrorMessage("");
-        shortsProjectStore.save(project);
-        publishShortsProject(project, "");
-        int baseProgress = index * 100 / selected.size();
-        publishState(new AutoSubTaskState(AutoSubTaskState.TaskType.SHORTS_EXPORT,
-                "Exporting Shorts", "Rendering " + (index + 1) + " of " + selected.size(), baseProgress,
-                item.getId(), null, "", "", false, false, queuedDownloadIds()));
-        SubtitleGenerator.ShortsSubtitleStyle style = new SubtitleGenerator.ShortsSubtitleStyle(0.5f, 0.72f,
-                settingsPrefs.getFloat("shorts_caption_size", 30f),
-                settingsPrefs.getBoolean("shorts_uppercase", true),
-                settingsPrefs.getBoolean("shorts_mode_word_by_word", false), true);
-        SubtitleGenerator.VideoExportCallback exportCallback = new SubtitleGenerator.VideoExportCallback() {
-                    @Override public void onVideoExported(String filePath) {
-                        candidate.setRenderState(ShortsCandidate.RenderState.EXPORTED);
-                        candidate.setOutputPath(filePath);
-                        File root = outputDir == null ? new File(ApplicationPath.applicationPath(AutoSubTaskService.this)) : outputDir;
-                        exportStore.addFile(new File(filePath), root, ExportRecord.TYPE_VIDEO, selectedModelInfo,
-                                item.getVideoUri().toString(), item.getDisplayName(), "short-clip", "mp4");
-                        shortsProjectStore.save(project);
-                        handler.post(() -> exportNextShort(item, project, selected, index + 1, outputDir));
-                    }
-
-                    @Override public void onError(String errorMessage) {
-                        candidate.setRenderState(ShortsCandidate.RenderState.FAILED);
-                        candidate.setErrorMessage(errorMessage);
-                        shortsProjectStore.save(project);
-                        handler.post(() -> exportNextShort(item, project, selected, index + 1, outputDir));
-                    }
-
-                    @Override public void onProgressUpdate(int progress) { }
-                };
-        if (project.isRemoveSilence()) {
-            subtitleGenerator.setWhisperVadModel(settingsPrefs.getString(
-                    KEY_WHISPER_VAD_MODEL, SubtitleGenerator.VAD_MODEL_WEBRTC));
-            subtitleGenerator.setWhisperVadAggressiveness(settingsPrefs.getString(
-                    KEY_WHISPER_VAD_AGGRESSIVENESS, SubtitleGenerator.VAD_AGGRESSIVENESS_NORMAL));
-            subtitleGenerator.exportCondensedVideo(item.getVideoUri(), item.getSubtitles(), true,
-                    true, candidate.getStartMs(), candidate.getEndMs(), candidate.getCropPosition(),
-                    outputDir, "short-vad-" + Math.max(1, candidate.getId()), exportCallback);
-        } else {
-            subtitleGenerator.exportShortClip(item.getVideoUri(), item.getSubtitles(), candidate,
-                    outputDir, style, exportCallback);
-        }
-    }
-
     public void startQueue() {
         if (!modelReady || queueRunning) {
             return;
@@ -933,32 +654,23 @@ public class AutoSubTaskService extends Service {
 
     public void cancelMediaWork() {
         subtitleGenerator.cancelGeneration();
-        if (activeShortsEngine != null) activeShortsEngine.cancel();
-        if (currentState.getTaskType() == AutoSubTaskState.TaskType.SHORTS_EXPORT) shortsExportCancelRequested = true;
+        // if (activeShortsEngine != null) activeShortsEngine.cancel(); // REMOVIDO
+        // if (currentState.getTaskType() == AutoSubTaskState.TaskType.SHORTS_EXPORT) shortsExportCancelRequested = true; // REMOVIDO
         FFmpegKit.cancel();
     }
 
-    /**
-     * Cancel the work a specific queue item is running. Media operations are serialized, so the row
-     * the user taps is the one currently active; we dispatch on its status to stop the right piece of
-     * work and let that operation's own callbacks restore the row.
-     */
     public void cancelQueueItem(QueueItem item) {
         if (item == null) return;
         switch (item.getStatus()) {
-            case ANALYZING_SHORTS:
-                // Signal the native cancel and show feedback; the analysis thread restores the item
-                // once the cancel actually unwinds, which is not always immediate.
-                item.setMessage("Cancelling…");
-                publishQueueItems(item);
-                cancelShortsAnalysis();
-                break;
+            // case ANALYZING_SHORTS: // REMOVIDO
+            //     item.setMessage("Cancelling…");
+            //     publishQueueItems(item);
+            //     cancelShortsAnalysis();
+            //     break;
             case EXPORTING:
-                // Covers queue video export, talk-only/silence-removed export, and shorts montage;
-                // the FFmpeg cancel makes each export callback fire and reset the row.
-                if (currentState.getTaskType() == AutoSubTaskState.TaskType.SHORTS_EXPORT) {
-                    shortsExportCancelRequested = true;
-                }
+                // if (currentState.getTaskType() == AutoSubTaskState.TaskType.SHORTS_EXPORT) { // REMOVIDO
+                //     shortsExportCancelRequested = true;
+                // }
                 subtitleGenerator.cancelGeneration();
                 FFmpegKit.cancel();
                 break;
@@ -970,7 +682,6 @@ public class AutoSubTaskService extends Service {
                 cancelCurrentQueueItem();
                 break;
             case PENDING:
-                // Not started yet: mark it cancelled so the queue skips over it.
                 item.setStatus(QueueItem.Status.CANCELLED);
                 item.setMessage("Cancelled");
                 item.setProgress(0);
@@ -1244,7 +955,6 @@ public class AutoSubTaskService extends Service {
         queueStore.updateItem(queueItem);
         publishQueueItems();
 
-        // The item's shorts flag already captures the word-by-word choice made when it was queued.
         boolean useWordByWord = queueItem.isShortsVideo();
         subtitleGenerator.setWordByWordMode(useWordByWord);
         subtitleGenerator.setMaxWordsPerSubtitle(settingsPrefs.getInt(
@@ -1681,7 +1391,7 @@ public class AutoSubTaskService extends Service {
             clearDownloadNotificationLane();
         }
         if (queueRunning || batchRunning || activeDownloadTask != null || activeGemmaDownloadTask != null
-                || modelLoading || shortsAnalyzing) {
+                || modelLoading) { // shortsAnalyzing removed
             return;
         }
         publishState(AutoSubTaskState.idle(false, queuedDownloadIds()));
@@ -1849,8 +1559,7 @@ public class AutoSubTaskService extends Service {
             return R.drawable.ri_download_line;
         }
         if (taskType == AutoSubTaskState.TaskType.VIDEO_EXPORT
-                || taskType == AutoSubTaskState.TaskType.BATCH_VIDEO_EXPORT
-                || taskType == AutoSubTaskState.TaskType.SHORTS_EXPORT) {
+                || taskType == AutoSubTaskState.TaskType.BATCH_VIDEO_EXPORT) { // SHORTS_EXPORT removed
             return R.drawable.ri_file_video_line;
         }
         if (taskType == AutoSubTaskState.TaskType.SUBTITLE_GENERATION
@@ -1863,8 +1572,7 @@ public class AutoSubTaskService extends Service {
 
     private int mediaNotificationIdFor(AutoSubTaskState.TaskType taskType) {
         if (taskType == AutoSubTaskState.TaskType.VIDEO_EXPORT
-                || taskType == AutoSubTaskState.TaskType.BATCH_VIDEO_EXPORT
-                || taskType == AutoSubTaskState.TaskType.SHORTS_EXPORT) {
+                || taskType == AutoSubTaskState.TaskType.BATCH_VIDEO_EXPORT) { // SHORTS_EXPORT removed
             return 3001;
         }
         return 2001;
@@ -1895,14 +1603,14 @@ public class AutoSubTaskService extends Service {
                 || taskType == AutoSubTaskState.TaskType.SUBTITLE_SAVE
                 || taskType == AutoSubTaskState.TaskType.VIDEO_EXPORT
                 || taskType == AutoSubTaskState.TaskType.BATCH_SUBTITLE_SAVE
-                || taskType == AutoSubTaskState.TaskType.BATCH_VIDEO_EXPORT
-                || taskType == AutoSubTaskState.TaskType.SHORTS_ANALYSIS
-                || taskType == AutoSubTaskState.TaskType.SHORTS_EXPORT;
+                || taskType == AutoSubTaskState.TaskType.BATCH_VIDEO_EXPORT;
+                // || taskType == AutoSubTaskState.TaskType.SHORTS_ANALYSIS // REMOVIDO
+                // || taskType == AutoSubTaskState.TaskType.SHORTS_EXPORT; // REMOVIDO
     }
 
     private void stopForegroundAndMaybeSelf() {
         if (currentState.getTaskType() != AutoSubTaskState.TaskType.NONE || queueRunning || batchRunning
-                || activeDownloadTask != null || activeGemmaDownloadTask != null || modelLoading || shortsAnalyzing) {
+                || activeDownloadTask != null || activeGemmaDownloadTask != null || modelLoading) { // shortsAnalyzing removed
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
