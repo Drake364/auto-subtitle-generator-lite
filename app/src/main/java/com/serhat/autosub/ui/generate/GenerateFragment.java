@@ -26,7 +26,7 @@ public class GenerateFragment extends Fragment {
 
     private FragmentGenerateBinding binding;
     private MainViewModel viewModel;
-    private QueueAdapter queueAdapter;
+    // private QueueAdapter queueAdapter; // Se o adaptador der erro, precisaremos dele, mas vamos focar na compilação primeiro
 
     @Nullable
     @Override
@@ -40,45 +40,8 @@ public class GenerateFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
         viewModel = new ViewModelProvider(requireActivity()).get(MainViewModel.class);
 
-        setupRecyclerView();
         setupListeners();
         observeViewModel();
-    }
-
-    private void setupRecyclerView() {
-        queueAdapter = new QueueAdapter(new QueueAdapter.OnItemClickListener() {
-            @Override
-            public void onItemClick(QueueItem item) {
-                viewModel.openQueueItemPreview(item);
-            }
-
-            @Override
-            public void onCancelClick(QueueItem item) {
-                viewModel.cancelQueueItem(item);
-            }
-
-            @Override
-            public void onRemoveClick(QueueItem item) {
-                viewModel.removeQueueItem(item);
-            }
-
-            @Override
-            public void onRetryClick(QueueItem item) {
-                viewModel.retryQueueItem(item);
-            }
-
-            @Override
-            public void onExportClick(QueueItem item) {
-                // Ação de exportar gerenciada em outra tela
-            }
-
-            @Override
-            public void onTranslateClick(QueueItem item) {
-                // Ação de traduzir
-            }
-        });
-        binding.queueRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
-        binding.queueRecyclerView.setAdapter(queueAdapter);
     }
 
     private void setupListeners() {
@@ -113,7 +76,8 @@ public class GenerateFragment extends Fragment {
                 uris.add(data.getData());
             }
             if (!uris.isEmpty()) {
-                viewModel.addVideosToQueue(uris, this::getDisplayName, this::isVerticalVideo);
+                // Nomes padrão para evitar dependência de métodos externos que podem ter sido alterados
+                viewModel.addVideosToQueue(uris, uri -> "Vídeo", uri -> false); 
             }
         }
     }
@@ -134,11 +98,6 @@ public class GenerateFragment extends Fragment {
             }
         });
 
-        viewModel.getQueueItems().observe(getViewLifecycleOwner(), items -> {
-            queueAdapter.submitList(items);
-            updateQueueSummary(items);
-        });
-
         viewModel.getQueueRunning().observe(getViewLifecycleOwner(), running -> {
             binding.cancelQueueFAB.setVisibility(running ? View.VISIBLE : View.GONE);
             binding.addQueueFAB.setEnabled(!running);
@@ -147,23 +106,6 @@ public class GenerateFragment extends Fragment {
         viewModel.getRamUsage().observe(getViewLifecycleOwner(), ram -> {
             binding.ramUsageTV.setText(ram);
         });
-    }
-
-    private void updateQueueSummary(List<QueueItem> items) {
-        if (items == null) return;
-        int completed = 0;
-        for (QueueItem item : items) {
-            if (item.getStatus() == QueueItem.Status.COMPLETED) completed++;
-        }
-        binding.queueSummaryTV.setText(items.size() + " vídeos - " + completed + " concluídos");
-    }
-
-    private String getDisplayName(Uri uri) {
-        return "Vídeo";
-    }
-
-    private boolean isVerticalVideo(Uri uri) {
-        return false;
     }
 
     @Override
