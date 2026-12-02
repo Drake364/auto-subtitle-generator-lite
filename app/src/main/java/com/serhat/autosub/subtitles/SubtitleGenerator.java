@@ -2,7 +2,8 @@ package com.serhat.autosub.subtitles;
 
 import android.content.Context;
 import android.net.Uri;
-import com.arthenica.ffmpegkit.FFmpegKit;
+import com.serhat.autosub.models.VoskModelInfo;
+
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,7 +38,8 @@ public class SubtitleGenerator {
         void onProgressUpdate(int progress);
     }
 
-    public enum SubtitleLayerMode { ORIGINAL, TRANSLATION, BILINGUAL }
+    // MANTIDO O "DOUBLE" ORIGINAL
+    public enum SubtitleLayerMode { ORIGINAL, TRANSLATION, DOUBLE, BILINGUAL }
     public enum CondensedOutputMode { VIDEO, SRT, VTT }
 
     public static class ShortsSubtitleStyle {
@@ -48,24 +50,42 @@ public class SubtitleGenerator {
         }
     }
 
+    // MANTIDA A ESTRUTURA COM STRING PARA O TEMPO (Como o PreviewFragment espera)
     public static class SubtitleEntry {
-        private int number; private long startTime; private long endTime; private String text; private String translationText; private List<WordTiming> words;
-        public SubtitleEntry(int number, long startTime, long endTime, String text) {
-            this.number = number; this.startTime = startTime; this.endTime = endTime; this.text = text;
-            this.words = new ArrayList<>(); this.translationText = "";
+        private int number; 
+        private String startTime; 
+        private String endTime; 
+        private String text; 
+        private String translationText; 
+        private List<WordTiming> words;
+        
+        public SubtitleEntry(int number, String startTime, String endTime, String text, List<WordTiming> words) {
+            this.number = number; 
+            this.startTime = startTime; 
+            this.endTime = endTime; 
+            this.text = text;
+            this.words = words != null ? words : new ArrayList<>(); 
+            this.translationText = "";
         }
-        public int getNumber() { return number; } public void setNumber(int number) { this.number = number; }
-        public long getStartTime() { return startTime; } public void setStartTime(long startTime) { this.startTime = startTime; }
-        public long getEndTime() { return endTime; } public void setEndTime(long endTime) { this.endTime = endTime; }
-        public String getText() { return text; } public void setText(String text) { this.text = text; }
-        public String getTranslationText() { return translationText; } public void setTranslationText(String translationText) { this.translationText = translationText; }
+        
+        public int getNumber() { return number; } 
+        public void setNumber(int number) { this.number = number; }
+        public String getStartTime() { return startTime; } 
+        public void setStartTime(String startTime) { this.startTime = startTime; }
+        public String getEndTime() { return endTime; } 
+        public void setEndTime(String endTime) { this.endTime = endTime; }
+        public String getText() { return text; } 
+        public void setText(String text) { this.text = text; }
+        public String getTranslationText() { return translationText; } 
+        public void setTranslationText(String translationText) { this.translationText = translationText; }
         public boolean hasTranslation() { return translationText != null && !translationText.isEmpty(); }
-        public List<WordTiming> getWords() { return words; } public void setWords(List<WordTiming> words) { this.words = words; }
+        public List<WordTiming> getWords() { return words; } 
+        public void setWords(List<WordTiming> words) { this.words = words; }
     }
 
     public SubtitleGenerator(Context context) {}
     public void release() {}
-    public void initModel(Object modelInfo, ModelInitCallback callback) { if (callback != null) callback.onModelInitialized(); }
+    public void initModel(VoskModelInfo modelInfo, ModelInitCallback callback) { if (callback != null) callback.onModelInitialized(); }
     public void unloadModel() {}
     public void setMaxWordsPerSubtitle(int maxWords) {}
     public void setKeepSentencesTogether(boolean keep) {}
@@ -77,7 +97,10 @@ public class SubtitleGenerator {
     public void setWhisperThreadCount(int count) {}
     public void setWordByWordMode(boolean enabled) {}
     public void setTranslationSettings(boolean enabled, String source, String target) {}
-    public Object getCurrentModelInfo() { return null; }
+    
+    // MÉTODO CORRIGIDO PARA RETORNAR O TIPO ESPERADO
+    public VoskModelInfo getCurrentModelInfo() { return null; } 
+    
     public String getResolvedTranslationSourceLanguage() { return "auto"; }
     public String getTranslationTargetLanguage() { return "en"; }
     public static String getDefaultTranslationTargetLanguage() { return "en"; }
@@ -88,18 +111,23 @@ public class SubtitleGenerator {
     public void generateSubtitles(Uri videoUri, String audioPath, SubtitleGenerationCallback callback) {
         if (callback != null) callback.onError("Função de geração de legenda precisa ser reimplementada com Whisper");
     }
+    
     public void saveSubtitlesToFile(List<SubtitleEntry> entries, String format, Uri videoUri, File outputDir, SubtitleLayerMode layerMode, SubtitleSaveCallback callback) {
         if (callback != null) callback.onError("Função de salvar precisa ser reimplementada");
     }
+    
     public void saveSubtitlesToFile(List<SubtitleEntry> entries, String format, Uri videoUri, SubtitleSaveCallback callback) {
         saveSubtitlesToFile(entries, format, videoUri, null, SubtitleLayerMode.ORIGINAL, callback);
     }
+    
     public void exportVideoWithSubtitles(Uri videoUri, List<SubtitleEntry> entries, boolean burn, String fontName, ShortsSubtitleStyle style, boolean forceMp4, File outputDir, SubtitleLayerMode layerMode, VideoExportCallback callback) {
         if (callback != null) callback.onError("Função de exportar vídeo precisa ser reimplementada");
     }
+    
     public void exportCondensedVideo(Uri videoUri, List<SubtitleEntry> entries, boolean useVad, boolean removeSilence, long start, long end, float crop, File outputDir, String prefix, CondensedOutputMode mode, SubtitleLayerMode layerMode, VideoExportCallback callback) {
         if (callback != null) callback.onError("Função de exportar condensado precisa ser reimplementada");
     }
+    
     public void translateExistingSubtitles(List<SubtitleEntry> entries, TranslationCallback callback) {
         if (callback != null) callback.onError("Tradução precisa ser reimplementada");
     }
