@@ -2582,7 +2582,7 @@ public class SubtitleGenerator {
         private final long compactEndSample;
         private final long originalStartSample;
 
-        private TimeRange(long compactStartSample, long compactEndSample, long originalStartSample) {
+        private TimeMapRange(long compactStartSample, long compactEndSample, long originalStartSample) {
             this.compactStartSample = compactStartSample;
             this.compactEndSample = compactEndSample;
             this.originalStartSample = originalStartSample;
