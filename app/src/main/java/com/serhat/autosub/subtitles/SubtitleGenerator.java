@@ -1997,40 +1997,55 @@ public class SubtitleGenerator {
             return readWavFloatChunk(inputStream, requestedSamples);
         }
     }
-private void transcribeWhisperChunk(WhisperContext activeWhisperContext,
-                                    float[] audioData,
-                                    String language,
-                                    long chunkOffsetMs,
-                                    int nativeMaxSegmentLength,
-                                    long[] lastPartialUpdateMs,
-                                    long[] lastProgressUpdateMs,
-                                    int[] lastDispatchedProgress,
-                                    int chunkStartProgress,
-                                    int chunkProgressSpan,
-                                    List<SubtitleEntry> subtitles,
-                                    SubtitleGenerationCallback callback) {
-    transcribeWhisperChunk(activeWhisperContext, audioData, language, null, chunkOffsetMs,
-            nativeMaxSegmentLength, lastPartialUpdateMs, lastProgressUpdateMs,
-            lastDispatchedProgress, chunkStartProgress, chunkProgressSpan, subtitles, callback);
-}
 
-private void transcribeWhisperChunk(WhisperContext activeWhisperContext,
-                                    float[] audioData,
-                                    String language,
-                                    TimeMapper timeMapper,
-                                    int nativeMaxSegmentLength,
-                                    long[] lastPartialUpdateMs,
-                                    long[] lastProgressUpdateMs,
-                                    int[] lastDispatchedProgress,
-                                    int chunkStartProgress,
-                                    int chunkProgressSpan,
-                                    List<SubtitleEntry> subtitles,
-                                    SubtitleGenerationCallback callback) {
-    transcribeWhisperChunk(activeWhisperContext, audioData, language, timeMapper, 0,
-            nativeMaxSegmentLength, lastPartialUpdateMs, lastProgressUpdateMs,
-            lastDispatchedProgress, chunkStartProgress, chunkProgressSpan, subtitles, callback);
-}
-    transcribeDataWithCallbacks(audioData, language,
+    private void transcribeWhisperChunk(WhisperContext activeWhisperContext,
+                                        float[] audioData,
+                                        String language,
+                                        long chunkOffsetMs,
+                                        int nativeMaxSegmentLength,
+                                        long[] lastPartialUpdateMs,
+                                        long[] lastProgressUpdateMs,
+                                        int[] lastDispatchedProgress,
+                                        int chunkStartProgress,
+                                        int chunkProgressSpan,
+                                        List<SubtitleEntry> subtitles,
+                                        SubtitleGenerationCallback callback) {
+        transcribeWhisperChunk(activeWhisperContext, audioData, language, null, chunkOffsetMs,
+                nativeMaxSegmentLength, lastPartialUpdateMs, lastProgressUpdateMs,
+                lastDispatchedProgress, chunkStartProgress, chunkProgressSpan, subtitles, callback);
+    }
+
+    private void transcribeWhisperChunk(WhisperContext activeWhisperContext,
+                                        float[] audioData,
+                                        String language,
+                                        TimeMapper timeMapper,
+                                        int nativeMaxSegmentLength,
+                                        long[] lastPartialUpdateMs,
+                                        long[] lastProgressUpdateMs,
+                                        int[] lastDispatchedProgress,
+                                        int chunkStartProgress,
+                                        int chunkProgressSpan,
+                                        List<SubtitleEntry> subtitles,
+                                        SubtitleGenerationCallback callback) {
+        transcribeWhisperChunk(activeWhisperContext, audioData, language, timeMapper, 0,
+                nativeMaxSegmentLength, lastPartialUpdateMs, lastProgressUpdateMs,
+                lastDispatchedProgress, chunkStartProgress, chunkProgressSpan, subtitles, callback);
+    }
+
+    private void transcribeWhisperChunk(WhisperContext activeWhisperContext,
+                                        float[] audioData,
+                                        String language,
+                                        TimeMapper timeMapper,
+                                        long chunkOffsetMs,
+                                        int nativeMaxSegmentLength,
+                                        long[] lastPartialUpdateMs,
+                                        long[] lastProgressUpdateMs,
+                                        int[] lastDispatchedProgress,
+                                        int chunkStartProgress,
+                                        int chunkProgressSpan,
+                                        List<SubtitleEntry> subtitles,
+                                        SubtitleGenerationCallback callback) {
+        activeWhisperContext.transcribeDataWithCallbacks(audioData, language,
                 nativeMaxSegmentLength, suppressWhisperSdh, new WhisperCallback() {
             @Override
             public void onNewSegment(long startMs, long endMs, String text, String tokenTimingsJson) {
