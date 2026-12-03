@@ -2000,9 +2000,7 @@ public class SubtitleGenerator {
 
     private void transcribeWhisperChunk(WhisperContext activeWhisperContext,
                                         float[] audioData,
-                                        String language,
-                                        long chunkOffsetMs,
-                                        int nativeMaxSegmentLength,
+                                        String langu
                                         long[] lastPartialUpdateMs,
                                         long[] lastProgressUpdateMs,
                                         int[] lastDispatchedProgress,
