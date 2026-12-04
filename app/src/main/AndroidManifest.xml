@@ -54,7 +54,7 @@
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="com.serhat.autosub.provider"
+            android:authorities="com.drake.autosublite.provider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
