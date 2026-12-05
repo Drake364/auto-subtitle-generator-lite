@@ -528,7 +528,28 @@ public class AutoSubTaskService extends Service {
     }
 
     // BLOCO DE SHORTS REMOVIDO AQUI
+public void generateSceneChapters(QueueItem item, File outputDir, SubtitleGenerator.SceneCallback callback) {
+    beginForeground(AutoSubTaskState.TaskType.VIDEO_EXPORT,
+            "Detectando Cenas", "Analisando o vídeo...", -1, item.getId());
+    subtitleGenerator.generateSceneChapters(item.getVideoUri(), outputDir, new SubtitleGenerator.SceneCallback() {
+        @Override
+        public void onScenesDetected(String filePath, int sceneCount) {
+            handler.post(() -> {
+                showSuccessNotificationIfEnabled(3002, "Capítulos Gerados", sceneCount + " cenas encontradas.");
+                publishIdleStateIfNoWork();
+                callback.onScenesDetected(filePath, sceneCount);
+            });
+        }
 
+        @Override
+        public void onError(String errorMessage) {
+            handler.post(() -> {
+                publishIdleStateIfNoWork();
+                callback.onError(errorMessage);
+            });
+        }
+    });
+}
     public void exportCondensedQueueItem(QueueItem item, boolean useVad, File outputDir,
                                          SubtitleGenerator.VideoExportCallback callback) {
         exportCondensedQueueItem(item, useVad, outputDir, SubtitleGenerator.CondensedOutputMode.VIDEO,
