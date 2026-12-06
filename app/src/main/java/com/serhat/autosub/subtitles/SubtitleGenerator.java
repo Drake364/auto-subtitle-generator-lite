@@ -2658,3 +2658,4 @@ public void generateSceneChapters(Uri videoUri, File outputDir, float threshold,
         }
     });
 }
+}
