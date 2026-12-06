@@ -2606,21 +2606,21 @@ public class SubtitleGenerator {
         }
     }
     // ==========================================
-// FASE 3: DETECÇÃO DE CENA
+// FASE 3: DETECÇÃO DE CENA (Refinado)
 // ==========================================
 public interface SceneCallback {
     void onScenesDetected(String filePath, int sceneCount);
     void onError(String errorMessage);
 }
 
-public void generateSceneChapters(Uri videoUri, File outputDir, SceneCallback callback) {
+public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
     executorService.execute(() -> {
         try {
             File exportDir = resolveOutputDir(outputDir);
             String inputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
             
-            // Comando FFmpeg que analisa as mudanças visuais bruscas (0.3 é a sensibilidade)
-            String command = String.format("-i %s -filter:v \"select='gt(scene,0.3)',showinfo\" -f null -", inputPath);
+            // Agora o comando usa a variável 'threshold' em vez do 0.3 fixo
+            String command = String.format("-i %s -filter:v \"select='gt(scene,%.2f)',showinfo\" -f null -", inputPath, threshold);
             FFmpegSession session = FFmpegKit.execute(command);
             
             String logs = session.getLogsAsString();
@@ -2632,15 +2632,16 @@ public void generateSceneChapters(Uri videoUri, File outputDir, SceneCallback ca
                 try {
                     double seconds = Double.parseDouble(matcher.group(1));
                     long ms = (long) (seconds * 1000);
-                    timeStamps.add(formatTime(ms).replace(',', '.')); // Formato HH:MM:SS.ms
+                    timeStamps.add(formatTime(ms).replace(',', '.'));
                 } catch (Exception ignored) {}
             }
             
-            if (timeStamps.isEmpty()) {
-                timeStamps.add("00:00:00.000"); // Pelo menos o início
-            }
+            if (timeStamps.isEmpty()) timeStamps.add("00:00:00.000");
             
-            File chapterFile = new File(exportDir, "chapters_" + System.currentTimeMillis() + ".txt");
+            String videoName = getVideoNameFromUri(videoUri);
+            String uniqueFileName = buildExportFileName("chapters", videoName, "txt");
+            File chapterFile = new File(exportDir, uniqueFileName);
+            
             try (Writer writer = new OutputStreamWriter(new FileOutputStream(chapterFile), StandardCharsets.UTF_8)) {
                 writer.write(";FFMETADATA1\n");
                 for (int i = 0; i < timeStamps.size(); i++) {
@@ -2656,5 +2657,4 @@ public void generateSceneChapters(Uri videoUri, File outputDir, SceneCallback ca
             callback.onError(e.getMessage());
         }
     });
-}
 }
