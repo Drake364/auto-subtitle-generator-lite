@@ -327,6 +327,80 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
+    <!-- ======================================================= -->
+    <!-- CARD DE DETECÇÃO DE CENAS ADICIONADO AQUI -->
+    <!-- ======================================================= -->
+    <com.google.android.material.card.MaterialCardView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Detecção de Cenas"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:alpha="0.75"
+                android:text="Cria um arquivo de capítulos com os momentos em que a cena muda no vídeo. Ideal para pular de cena em cena no player."
+                android:textSize="13sp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/sceneDetectionSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:checked="true"
+                android:text="Ativar detecção de cenas" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:alpha="0.75"
+                android:text="Sensibilidade"
+                android:textSize="13sp" />
+
+            <RadioGroup
+                android:id="@+id/sceneSensitivityGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp">
+
+                <RadioButton
+                    android:id="@+id/radioFewScenes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Poucas cenas (mudanças bruscas)" />
+
+                <RadioButton
+                    android:id="@+id/radioBalancedScenes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="Equilibrado (recomendado)" />
+
+                <RadioButton
+                    android:id="@+id/radioManyScenes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Muitas cenas (cortes rápidos)" />
+            </RadioGroup>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+    <!-- ======================================================= -->
+
     <com.google.android.material.card.MaterialCardView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
