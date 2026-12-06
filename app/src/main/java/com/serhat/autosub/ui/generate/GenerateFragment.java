@@ -136,15 +136,9 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
             }
 
             @Override
-public void onCreateShorts(QueueItem item) {
-    // Por enquanto, vamos usar este botão para testar a Detecção de Cena
-    testSceneDetection(item);
-}
-                new MaterialAlertDialogBuilder(requireContext())
-                        .setTitle("Versão Lite")
-                        .setMessage("A função 'Create Shorts' (Inteligência Artificial para cortar vídeos) está disponível apenas na versão Full do AutoSub.")
-                        .setPositiveButton("Entendi", null)
-                        .show();
+            public void onCreateShorts(QueueItem item) {
+                // CHAMADA DA FASE 3 AQUI
+                testSceneDetection(item);
             }
 
             @Override
@@ -170,6 +164,32 @@ public void onCreateShorts(QueueItem item) {
         binding.queueRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
         binding.queueRecyclerView.setItemAnimator(null);
         binding.queueRecyclerView.setAdapter(queueAdapter);
+    }
+
+    // ==========================================
+    // FASE 3: DETECÇÃO DE CENA (Método de Teste)
+    // ==========================================
+    private void testSceneDetection(QueueItem item) {
+        Toast.makeText(requireContext(), "Analisando cenas em segundo plano...", Toast.LENGTH_SHORT).show();
+        java.io.File exportDir = new java.io.File(ApplicationPath.applicationPath(requireContext()));
+        
+        viewModel.generateSceneChapters(item, exportDir, new SubtitleGenerator.SceneCallback() {
+            @Override
+            public void onScenesDetected(String filePath, int sceneCount) {
+                if (!isAdded()) return;
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("Capítulos Gerados!")
+                        .setMessage("Encontramos " + sceneCount + " cenas.\n\nArquivo salvo em:\n" + filePath)
+                        .setPositiveButton("OK", null)
+                        .show();
+            }
+
+            @Override
+            public void onError(String errorMessage) {
+                if (!isAdded()) return;
+                Toast.makeText(requireContext(), "Erro: " + errorMessage, Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void startSelectionMode(QueueItem item) {
@@ -1007,26 +1027,4 @@ public void onCreateShorts(QueueItem item) {
         queueAdapter.setSelectionMode(false);
         applyQueueFilter();
     }
-    private void testSceneDetection(QueueItem item) {
-    Toast.makeText(requireContext(), "Analisando cenas em segundo plano...", Toast.LENGTH_SHORT).show();
-    java.io.File exportDir = new java.io.File(ApplicationPath.applicationPath(requireContext()));
-    
-    viewModel.generateSceneChapters(item, exportDir, new SubtitleGenerator.SceneCallback() {
-        @Override
-        public void onScenesDetected(String filePath, int sceneCount) {
-            if (!isAdded()) return;
-            new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle("Capítulos Gerados!")
-                    .setMessage("Encontramos " + sceneCount + " cenas.\n\nArquivo salvo em:\n" + filePath)
-                    .setPositiveButton("OK", null)
-                    .show();
-        }
-
-        @Override
-        public void onError(String errorMessage) {
-            if (!isAdded()) return;
-            Toast.makeText(requireContext(), "Erro: " + errorMessage, Toast.LENGTH_LONG).show();
-        }
-    });
-}
 }
