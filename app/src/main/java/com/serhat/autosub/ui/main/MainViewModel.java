@@ -421,13 +421,16 @@ public class MainViewModel extends AndroidViewModel {
     public void consumeNavigateToPreviewTrigger() {
         navigateToPreviewTrigger.setValue(false);
     }
-public void generateSceneChapters(QueueItem item, File outputDir, SubtitleGenerator.SceneCallback callback) {
-    if (item == null) {
-        callback.onError("Nenhum vídeo selecionado");
-        return;
+
+    // === AQUI ESTÁ A CORREÇÃO DA FASE 3 ===
+    public void generateSceneChapters(QueueItem item, File outputDir, float threshold, SubtitleGenerator.SceneCallback callback) {
+        if (item == null) {
+            callback.onError("Nenhum vídeo selecionado");
+            return;
+        }
+        runWhenTaskServiceReady(true, () -> taskService.generateSceneChapters(item, outputDir, threshold, callback));
     }
-    runWhenTaskServiceReady(true, () -> taskService.generateSceneChapters(item, outputDir, callback));
-}
+
     public void exportCondensedQueueItem(QueueItem item, boolean useVad, File outputDir,
                                          SubtitleGenerator.VideoExportCallback callback) {
         exportCondensedQueueItem(item, useVad, outputDir, SubtitleGenerator.CondensedOutputMode.VIDEO,
