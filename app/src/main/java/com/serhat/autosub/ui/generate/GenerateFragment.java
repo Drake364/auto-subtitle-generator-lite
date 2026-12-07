@@ -1,6 +1,7 @@
 package com.serhat.autosub.ui.generate;
 
 
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
@@ -137,8 +138,42 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
 
             @Override
             public void onCreateShorts(QueueItem item) {
-                // CHAMADA DA FASE 3 AQUI
-                testSceneDetection(item);
+                boolean isEnabled = requireContext().getSharedPreferences("autosub_settings", Context.MODE_PRIVATE)
+                        .getBoolean("scene_detection_enabled", true);
+                
+                if (!isEnabled) {
+                    new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("Detecção Desativada")
+                        .setMessage("Ative a Detecção de Cenas nas Configurações do app para usar esta função.")
+                        .setPositiveButton("OK", null)
+                        .show();
+                    return;
+                }
+                
+                ExportFolderDialog.show(GenerateFragment.this, "Salvar Capítulos", outputDir -> {
+                    Toast.makeText(requireContext(), "Analisando cenas em segundo plano...", Toast.LENGTH_SHORT).show();
+                    
+                    String sens = requireContext().getSharedPreferences("autosub_settings", Context.MODE_PRIVATE)
+                            .getString("scene_detection_sensitivity", "balanced");
+                    float threshold = 0.2f;
+                    if ("low".equals(sens)) threshold = 0.4f;
+                    else if ("high".equals(sens)) threshold = 0.1f;
+                    
+                    float finalThreshold = threshold;
+                    viewModel.generateSceneChapters(item, outputDir, finalThreshold, new SubtitleGenerator.SceneCallback() {
+                        @Override
+                        public void onScenesDetected(String filePath, int sceneCount) {
+                            if (!isAdded()) return;
+                            ExportFileActions.showExportCompleteDialog(GenerateFragment.this, viewModel, filePath, false);
+                        }
+
+                        @Override
+                        public void onError(String errorMessage) {
+                            if (!isAdded()) return;
+                            Toast.makeText(requireContext(), "Erro: " + errorMessage, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                });
             }
 
             @Override
@@ -164,32 +199,6 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
         binding.queueRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
         binding.queueRecyclerView.setItemAnimator(null);
         binding.queueRecyclerView.setAdapter(queueAdapter);
-    }
-
-    // ==========================================
-    // FASE 3: DETECÇÃO DE CENA (Método de Teste)
-    // ==========================================
-    private void testSceneDetection(QueueItem item) {
-        Toast.makeText(requireContext(), "Analisando cenas em segundo plano...", Toast.LENGTH_SHORT).show();
-        java.io.File exportDir = new java.io.File(ApplicationPath.applicationPath(requireContext()));
-        
-        viewModel.generateSceneChapters(item, exportDir, new SubtitleGenerator.SceneCallback() {
-            @Override
-            public void onScenesDetected(String filePath, int sceneCount) {
-                if (!isAdded()) return;
-                new MaterialAlertDialogBuilder(requireContext())
-                        .setTitle("Capítulos Gerados!")
-                        .setMessage("Encontramos " + sceneCount + " cenas.\n\nArquivo salvo em:\n" + filePath)
-                        .setPositiveButton("OK", null)
-                        .show();
-            }
-
-            @Override
-            public void onError(String errorMessage) {
-                if (!isAdded()) return;
-                Toast.makeText(requireContext(), "Erro: " + errorMessage, Toast.LENGTH_LONG).show();
-            }
-        });
     }
 
     private void startSelectionMode(QueueItem item) {
@@ -221,12 +230,8 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                     "Play exported video",
                     "This queue item has two exported video files.",
                     new AppOptionDialog.Option[]{
-                            new AppOptionDialog.Option(
-                                    "Soft subtitles",
-                                    "Open the video with selectable subtitle tracks."),
-                            new AppOptionDialog.Option(
-                                    "Hard subtitles",
-                                    "Open the video with subtitles burned into the image.")
+                            new AppOptionDialog.Option("Soft subtitles", "Open the video with selectable subtitle tracks."),
+                            new AppOptionDialog.Option("Hard subtitles", "Open the video with subtitles burned into the image.")
                     }, which -> openVideoFile(which == 0 ? soft : hard));
         } else if (!soft.isEmpty()) {
             openVideoFile(soft);
@@ -266,12 +271,8 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                 "Export video",
                 "Choose how subtitles should be included in the exported video.",
                 new AppOptionDialog.Option[]{
-                        new AppOptionDialog.Option(
-                                "Soft subtitles",
-                                "Add a subtitle track that can be turned on or off in compatible players."),
-                        new AppOptionDialog.Option(
-                                "Hard subtitles",
-                                "Burn subtitles into the video image so they show everywhere.")
+                        new AppOptionDialog.Option("Soft subtitles", "Add a subtitle track that can be turned on or off in compatible players."),
+                        new AppOptionDialog.Option("Hard subtitles", "Burn subtitles into the video image so they show everywhere.")
                 }, which -> {
                     boolean burnSubtitles = (which == 1);
                     String fontName = burnSubtitles ? "RobotoRegular" : null;
@@ -318,8 +319,7 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                             @Override public void onVideoExported(String filePath) {
                                 boolean video = mode != SubtitleGenerator.CondensedOutputMode.SRT
                                         && mode != SubtitleGenerator.CondensedOutputMode.VTT;
-                                ExportFileActions.showExportCompleteDialog(
-                                        GenerateFragment.this, viewModel, filePath, video);
+                                ExportFileActions.showExportCompleteDialog(GenerateFragment.this, viewModel, filePath, video);
                             }
 
                             @Override public void onError(String errorMessage) {
@@ -337,12 +337,8 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                     "Retranslate subtitles",
                     "This item already has translated subtitles. Use current translation settings and replace them?",
                     new AppOptionDialog.Option[]{
-                            new AppOptionDialog.Option(
-                                    "Retranslate",
-                                    "Replace the existing translated text using current Settings."),
-                            new AppOptionDialog.Option(
-                                    "Cancel",
-                                    "Keep the current translation unchanged.")
+                            new AppOptionDialog.Option("Retranslate", "Replace the existing translated text using current Settings."),
+                            new AppOptionDialog.Option("Cancel", "Keep the current translation unchanged.")
                     }, which -> {
                         if (which == 0) {
                             executeTranslateQueueItem(item);
@@ -368,9 +364,7 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
             }
 
             @Override
-            public void onProgressUpdate(int progress) {
-                // Progress is shown on the queue item card.
-            }
+            public void onProgressUpdate(int progress) { }
         });
     }
 
@@ -383,12 +377,8 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                 "Soft subtitle format",
                 "Adjusted subtitle positions need a container that can preserve styling.",
                 new AppOptionDialog.Option[]{
-                        new AppOptionDialog.Option(
-                                "MKV with positioned subtitles",
-                                "Keeps the adjusted subtitle placement and styling."),
-                        new AppOptionDialog.Option(
-                                "MP4 with standard subtitles",
-                                "Best compatibility, but subtitle placement may be controlled by the player.")
+                        new AppOptionDialog.Option("MKV with positioned subtitles", "Keeps the adjusted subtitle placement and styling."),
+                        new AppOptionDialog.Option("MP4 with standard subtitles", "Best compatibility, but subtitle placement may be controlled by the player.")
                 }, which -> exportQueueVideo(item, false, null, which == 1, layerMode));
     }
 
@@ -416,9 +406,7 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                         String prefix = "Already exported this video with this model: ";
                         String filename = errorMessage.substring(prefix.length());
                         File targetFile = new File(outputDir, filename);
-                        if (targetFile.exists()) {
-                            targetFile.delete();
-                        }
+                        if (targetFile.exists()) { targetFile.delete(); }
                         executeVideoExport(item, burnSubtitles, fontName, forceMp4SoftSubtitles, outputDir, layerMode);
                     }, () -> {
                         String prefix = "Already exported this video with this model: ";
@@ -437,9 +425,7 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
             }
 
             @Override
-            public void onProgressUpdate(int progress) {
-                // Progress is shown directly on the queue item card progressbar!
-            }
+            public void onProgressUpdate(int progress) { }
         });
     }
 
@@ -448,12 +434,8 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                 "Save subtitles",
                 "Choose the subtitle file format to create.",
                 new AppOptionDialog.Option[]{
-                        new AppOptionDialog.Option(
-                                "SRT",
-                                "Most common subtitle format. Works with many editors, players, and upload sites."),
-                        new AppOptionDialog.Option(
-                                "VTT",
-                                "Web-friendly subtitle format for browsers and HTML video workflows.")
+                        new AppOptionDialog.Option("SRT", "Most common subtitle format. Works with many editors, players, and upload sites."),
+                        new AppOptionDialog.Option("VTT", "Web-friendly subtitle format for browsers and HTML video workflows.")
                 }, which -> {
                     String format = (which == 0 ? "srt" : "vtt");
                     chooseSubtitleLayerMode(item, layerMode ->
@@ -479,9 +461,7 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                         String prefix = "Already exported subtitles for this video and model: ";
                         String filename = errorMessage.substring(prefix.length());
                         File targetFile = new File(outputDir, filename);
-                        if (targetFile.exists()) {
-                            targetFile.delete();
-                        }
+                        if (targetFile.exists()) { targetFile.delete(); }
                         executeSaveSubtitles(item, format, outputDir, layerMode);
                     }, () -> {
                         String prefix = "Already exported subtitles for this video and model: ";
@@ -527,67 +507,40 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
     private void showAlreadyExistsDialog(String errorMessage, boolean isVideo,
                                          Runnable onOverwrite, Runnable onOpen, Runnable onShare) {
         if (!isAdded()) return;
-
         String prefix = isVideo ? "Already exported this video with this model: " : "Already exported subtitles for this video and model: ";
         String filename = errorMessage.substring(prefix.length());
-
         String title = isVideo ? "Video Already Exported" : "Subtitles Already Saved";
         String message = "The following file already exists in your export library folder:\n\n" + filename + "\n\nWould you like to overwrite it, open/play it, or share it?";
 
         AppOptionDialog.Option[] options = new AppOptionDialog.Option[]{
-                new AppOptionDialog.Option(R.drawable.ri_delete_bin_line,
-                        "Overwrite File", "Replace the existing file with your new export."),
+                new AppOptionDialog.Option(R.drawable.ri_delete_bin_line, "Overwrite File", "Replace the existing file with your new export."),
                 new AppOptionDialog.Option(isVideo ? R.drawable.ri_play_circle_line : R.drawable.ri_file_text_line,
                         isVideo ? "Play Video" : "Open Subtitles", isVideo ? "Watch the previously exported video." : "View the previously saved subtitle file."),
-                new AppOptionDialog.Option(R.drawable.ri_share_line,
-                        "Share Existing File", "Send the existing file to another application.")
+                new AppOptionDialog.Option(R.drawable.ri_share_line, "Share Existing File", "Send the existing file to another application.")
         };
 
         AppOptionDialog.show(requireContext(), title, message, options, which -> {
-            if (which == 0) {
-                onOverwrite.run();
-            } else if (which == 1) {
-                onOpen.run();
-            } else if (which == 2) {
-                onShare.run();
-            }
+            if (which == 0) onOverwrite.run();
+            else if (which == 1) onOpen.run();
+            else if (which == 2) onShare.run();
         });
     }
 
     private void setupBatchExport() {
-        AppOptionDialog.show(requireContext(),
-                "Batch export",
-                "Run one export action for every completed queue item.",
+        AppOptionDialog.show(requireContext(), "Batch export", "Run one export action for every completed queue item.",
                 new AppOptionDialog.Option[]{
-                        new AppOptionDialog.Option(
-                                "Subtitle files as SRT",
-                                "Create an SRT file for each completed video."),
-                        new AppOptionDialog.Option(
-                                "Subtitle files as VTT",
-                                "Create a web-ready VTT file for each completed video."),
-                        new AppOptionDialog.Option(
-                                "Videos with soft subtitles",
-                                "Export videos with subtitle tracks that can be toggled in compatible players."),
-                        new AppOptionDialog.Option(
-                                "Videos with hard subtitles",
-                                "Export videos with subtitles burned into the image.")
+                        new AppOptionDialog.Option("Subtitle files as SRT", "Create an SRT file for each completed video."),
+                        new AppOptionDialog.Option("Subtitle files as VTT", "Create a web-ready VTT file for each completed video."),
+                        new AppOptionDialog.Option("Videos with soft subtitles", "Export videos with subtitle tracks that can be toggled in compatible players."),
+                        new AppOptionDialog.Option("Videos with hard subtitles", "Export videos with subtitles burned into the image.")
                 }, which -> {
                     if (which == 0 || which == 1) {
                         String format = (which == 0 ? "srt" : "vtt");
                         ExportFolderDialog.show(this, "Save batch to folder", outputDir -> {
                             Toast.makeText(requireContext(), "Starting batch subtitle export...", Toast.LENGTH_SHORT).show();
                             viewModel.batchSaveSubtitles(format, outputDir, new SubtitleGenerator.SubtitleSaveCallback() {
-                            @Override
-                            public void onSubtitlesSaved(String filePath) {
-                                if (!isAdded()) return;
-                                showBatchExportCompleteDialog(false);
-                            }
-
-                            @Override
-                            public void onError(String errorMessage) {
-                                if (!isAdded()) return;
-                                Toast.makeText(requireContext(), errorMessage, Toast.LENGTH_LONG).show();
-                            }
+                            @Override public void onSubtitlesSaved(String filePath) { if (isAdded()) showBatchExportCompleteDialog(false); }
+                            @Override public void onError(String errorMessage) { if (isAdded()) Toast.makeText(requireContext(), errorMessage, Toast.LENGTH_LONG).show(); }
                         });
                         });
                     } else {
@@ -596,22 +549,9 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                         Runnable proceed = () -> ExportFolderDialog.show(this, "Export batch to folder", outputDir -> {
                             Toast.makeText(requireContext(), "Starting batch video export...", Toast.LENGTH_SHORT).show();
                             viewModel.batchExportVideos(burnSubtitles, fontName, outputDir, new SubtitleGenerator.VideoExportCallback() {
-                            @Override
-                            public void onVideoExported(String filePath) {
-                                if (!isAdded()) return;
-                                showBatchExportCompleteDialog(true);
-                            }
-
-                            @Override
-                            public void onError(String errorMessage) {
-                                if (!isAdded()) return;
-                                Toast.makeText(requireContext(), errorMessage, Toast.LENGTH_LONG).show();
-                            }
-
-                            @Override
-                            public void onProgressUpdate(int progress) {
-                                // Progress is updated per item in the background sequentially!
-                            }
+                            @Override public void onVideoExported(String filePath) { if (isAdded()) showBatchExportCompleteDialog(true); }
+                            @Override public void onError(String errorMessage) { if (isAdded()) Toast.makeText(requireContext(), errorMessage, Toast.LENGTH_LONG).show(); }
+                            @Override public void onProgressUpdate(int progress) { }
                         });
                         });
                         if (burnSubtitles) {
@@ -619,15 +559,13 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                             List<QueueItem> queueItems = viewModel.getQueueItems().getValue();
                             if (queueItems != null) {
                                 for (QueueItem queueItem : queueItems) {
-                                    if (queueItem.getStatus() == QueueItem.Status.COMPLETED
-                                            && queueItem.getVideoUri() != null) {
+                                    if (queueItem.getStatus() == QueueItem.Status.COMPLETED && queueItem.getVideoUri() != null) {
                                         videoUris.add(queueItem.getVideoUri());
                                     }
                                 }
                             }
                             HardSubtitleExportSettings.show(this, videoUris, proceed::run);
-                        }
-                        else proceed.run();
+                        } else proceed.run();
                     }
                 });
     }
@@ -649,11 +587,8 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
         Intent shareIntent = new Intent(Intent.ACTION_SEND);
         
         String mimeType = "text/plain";
-        if (filePath.endsWith(".srt")) {
-            mimeType = "application/x-subrip";
-        } else if (filePath.endsWith(".vtt")) {
-            mimeType = "text/vtt";
-        }
+        if (filePath.endsWith(".srt")) mimeType = "application/x-subrip";
+        else if (filePath.endsWith(".vtt")) mimeType = "text/vtt";
         
         shareIntent.setType(mimeType);
         shareIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
@@ -667,21 +602,13 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
     }
 
     private void showBatchExportCompleteDialog(boolean videos) {
-        AppOptionDialog.show(requireContext(),
-                videos ? "Videos exported" : "Subtitles exported",
-                "Batch export finished. You can review the files in Exports or open the AutoSub folder.",
+        AppOptionDialog.show(requireContext(), videos ? "Videos exported" : "Subtitles exported", "Batch export finished. You can review the files in Exports or open the AutoSub folder.",
                 new AppOptionDialog.Option[]{
-                        new AppOptionDialog.Option(R.drawable.ri_folder_open_line,
-                                "Exports", "Browse, search, filter, and share saved files."),
-                        new AppOptionDialog.Option(R.drawable.ri_folder_settings_line,
-                                "Files", "Open the AutoSub folder in the device file manager.")
+                        new AppOptionDialog.Option(R.drawable.ri_folder_open_line, "Exports", "Browse, search, filter, and share saved files."),
+                        new AppOptionDialog.Option(R.drawable.ri_folder_settings_line, "Files", "Open the AutoSub folder in the device file manager.")
                 }, which -> {
-                    if (which == 0) {
-                        viewModel.setActiveNavigationTab(R.id.nav_exports);
-                    } else {
-                        ExportFileActions.openInFileManager(requireContext(),
-                                new java.io.File(ApplicationPath.applicationPath(requireContext())));
-                    }
+                    if (which == 0) viewModel.setActiveNavigationTab(R.id.nav_exports);
+                    else ExportFileActions.openInFileManager(requireContext(), new java.io.File(ApplicationPath.applicationPath(requireContext())));
                 });
     }
 
@@ -691,10 +618,7 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
         binding.modelPanel.setOnClickListener(v -> viewModel.setActiveNavigationTab(R.id.nav_models));
         binding.cancelQueueFAB.setOnClickListener(v -> viewModel.cancelCurrentQueueItem());
         binding.batchExportFAB.setOnClickListener(v -> setupBatchExport());
-        
-        binding.queueFilterChipGroup.setOnCheckedStateChangeListener((group, checkedIds) -> {
-            applyQueueFilter();
-        });
+        binding.queueFilterChipGroup.setOnCheckedStateChangeListener((group, checkedIds) -> applyQueueFilter());
     }
 
     private void selectVideo() {
@@ -719,25 +643,15 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
         if (!urisWithExports.isEmpty()) {
             StringBuilder sb = new StringBuilder();
             sb.append("The following files already exist in your export library for the selected video(s):\n\n");
-            for (File file : allExistingFiles) {
-                sb.append("• ").append(file.getName()).append("\n");
-            }
+            for (File file : allExistingFiles) sb.append("• ").append(file.getName()).append("\n");
             sb.append("\nWould you like to overwrite/delete the existing exports and start fresh, or keep them and add the video anyway?");
 
-            AppOptionDialog.show(requireContext(),
-                    "Exported Files Already Exist",
-                    sb.toString(),
+            AppOptionDialog.show(requireContext(), "Exported Files Already Exist", sb.toString(),
                     new AppOptionDialog.Option[]{
-                            new AppOptionDialog.Option(R.drawable.ri_delete_bin_line,
-                                    "Overwrite / Delete", "Delete the previous exports from storage and start fresh."),
-                            new AppOptionDialog.Option(R.drawable.ri_checkbox_circle_line,
-                                    "Keep Existing & Add", "Keep the previous exports and add the video to the queue.")
+                            new AppOptionDialog.Option(R.drawable.ri_delete_bin_line, "Overwrite / Delete", "Delete the previous exports from storage and start fresh."),
+                            new AppOptionDialog.Option(R.drawable.ri_checkbox_circle_line, "Keep Existing & Add", "Keep the previous exports and add the video to the queue.")
                     }, which -> {
-                        if (which == 0) {
-                            for (Uri uri : urisWithExports) {
-                                viewModel.deleteExportsForVideo(uri);
-                            }
-                        }
+                        if (which == 0) for (Uri uri : urisWithExports) viewModel.deleteExportsForVideo(uri);
                         proceedWithAddingVideos(uris);
                     });
         } else {
@@ -746,24 +660,15 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
     }
 
     private void proceedWithAddingVideos(List<Uri> uris) {
-        if (viewModel.shouldShowShortsDialog(uris, this::isVerticalVideo)) {
-            showShortsDialog(uris);
-        } else {
-            maybeShowVadDialog(uris);
-        }
+        if (viewModel.shouldShowShortsDialog(uris, this::isVerticalVideo)) showShortsDialog(uris);
+        else maybeShowVadDialog(uris);
     }
 
     private void showShortsDialog(List<Uri> uris) {
-        AppOptionDialog.showWithCheckbox(requireContext(),
-                "Shorts video detected",
-                "Vertical videos can be captioned one word at a time for a Shorts-style preview.",
+        AppOptionDialog.showWithCheckbox(requireContext(), "Shorts video detected", "Vertical videos can be captioned one word at a time for a Shorts-style preview.",
                 new AppOptionDialog.Option[]{
-                        new AppOptionDialog.Option(
-                                "Word-by-word captions",
-                                "Show one recognized word at a time. Best for short-form social clips."),
-                        new AppOptionDialog.Option(
-                                "Standard captions",
-                                "Create normal subtitle lines. Better for readability and longer speech.")
+                        new AppOptionDialog.Option("Word-by-word captions", "Show one recognized word at a time. Best for short-form social clips."),
+                        new AppOptionDialog.Option("Standard captions", "Create normal subtitle lines. Better for readability and longer speech.")
                 }, "Don't show this again", false, (which, checked) -> {
                     viewModel.setShortsTranscriptionPreferences(which == 0, checked);
                     maybeShowVadDialog(uris);
@@ -772,36 +677,21 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
 
     private void maybeShowVadDialog(List<Uri> uris) {
         boolean vadAlreadyOn = Boolean.TRUE.equals(viewModel.getWhisperVadEnabled().getValue());
-        if (!vadAlreadyOn && hasLongVideo(uris)) {
-            showVadSpeedupDialog(uris);
-        } else {
-            viewModel.addVideosToQueue(uris, this::getDisplayName, this::isVerticalVideo);
-        }
+        if (!vadAlreadyOn && hasLongVideo(uris)) showVadSpeedupDialog(uris);
+        else viewModel.addVideosToQueue(uris, this::getDisplayName, this::isVerticalVideo);
     }
 
     private void showVadSpeedupDialog(List<Uri> uris) {
-        AppOptionDialog.show(requireContext(),
-                "Long video detected",
-                "This video is longer than " + VAD_PROMPT_THRESHOLD_MINUTES + " minutes. AutoSub can skip silent"
-                        + " stretches to finish faster, but skipping audio can occasionally drop quiet speech or"
-                        + " shift some subtitle timings.",
+        AppOptionDialog.show(requireContext(), "Long video detected",
+                "This video is longer than " + VAD_PROMPT_THRESHOLD_MINUTES + " minutes. AutoSub can skip silent stretches to finish faster, but skipping audio can occasionally drop quiet speech or shift some subtitle timings.",
                 new AppOptionDialog.Option[]{
-                        new AppOptionDialog.Option(R.drawable.ri_time_line,
-                                "Skip silence (faster)",
-                                "Speeds up processing by skipping silent parts. May miss some dialog or shift timings."),
-                        new AppOptionDialog.Option(R.drawable.ri_checkbox_circle_line,
-                                "Full accuracy",
-                                "Processes the entire audio. Slower, but the most reliable timings and dialog.")
-                }, which -> viewModel.addVideosToQueue(uris, this::getDisplayName,
-                        this::isVerticalVideo, which == 0));
+                        new AppOptionDialog.Option(R.drawable.ri_time_line, "Skip silence (faster)", "Speeds up processing by skipping silent parts. May miss some dialog or shift timings."),
+                        new AppOptionDialog.Option(R.drawable.ri_checkbox_circle_line, "Full accuracy", "Processes the entire audio. Slower, but the most reliable timings and dialog.")
+                }, which -> viewModel.addVideosToQueue(uris, this::getDisplayName, this::isVerticalVideo, which == 0));
     }
 
     private boolean hasLongVideo(List<Uri> uris) {
-        for (Uri uri : uris) {
-            if (getVideoDurationMs(uri) > VAD_PROMPT_THRESHOLD_MINUTES * 60_000L) {
-                return true;
-            }
-        }
+        for (Uri uri : uris) if (getVideoDurationMs(uri) > VAD_PROMPT_THRESHOLD_MINUTES * 60_000L) return true;
         return false;
     }
 
@@ -810,117 +700,63 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
         try {
             retriever.setDataSource(requireContext(), uri);
             return parseMetadataLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
-        } catch (Exception e) {
-            return 0;
-        } finally {
-            try {
-                retriever.release();
-            } catch (Exception ignored) {
-            }
+        } catch (Exception e) { return 0; } finally {
+            try { retriever.release(); } catch (Exception ignored) { }
         }
     }
 
     private long parseMetadataLong(String value) {
-        try {
-            return value == null ? 0 : Long.parseLong(value);
-        } catch (NumberFormatException e) {
-            return 0;
-        }
+        try { return value == null ? 0 : Long.parseLong(value); } catch (NumberFormatException e) { return 0; }
     }
 
     private void updateModelLoadingIndicator() {
-        boolean speechModelLoading = !Boolean.TRUE.equals(viewModel.getModelReady().getValue())
-                && viewModel.getSelectedModelInfo().getValue() != null;
+        boolean speechModelLoading = !Boolean.TRUE.equals(viewModel.getModelReady().getValue()) && viewModel.getSelectedModelInfo().getValue() != null;
         binding.modelLoadingIndicator.setVisibility(speechModelLoading ? View.VISIBLE : View.GONE);
     }
 
     private void observeViewModel() {
         viewModel.getSelectedModelInfo().observe(getViewLifecycleOwner(), info -> {
-            if (info != null) {
-                binding.modelNameTV.setText(info.getLanguage());
-            }
+            if (info != null) binding.modelNameTV.setText(info.getLanguage());
             updateModelLoadingIndicator();
         });
-
-        viewModel.getModelStatusText().observe(getViewLifecycleOwner(), text -> {
-            binding.modelStatusTV.setText(text);
-        });
-
+        viewModel.getModelStatusText().observe(getViewLifecycleOwner(), text -> binding.modelStatusTV.setText(text));
         viewModel.getModelReady().observe(getViewLifecycleOwner(), ready -> {
             binding.addQueueFAB.setEnabled(ready);
             updateModelLoadingIndicator();
         });
-
-        viewModel.getQueueItems().observe(getViewLifecycleOwner(), items -> {
-            applyQueueFilter();
-        });
-
-        viewModel.getQueueRunning().observe(getViewLifecycleOwner(), running -> {
-            updateQueueActionVisibility();
-        });
-
-        viewModel.getRamUsage().observe(getViewLifecycleOwner(), usage -> {
-            binding.ramUsageTV.setText(usage);
-        });
-
-        viewModel.getShowRamUsage().observe(getViewLifecycleOwner(), show -> {
-            binding.ramUsageTV.setVisibility(Boolean.TRUE.equals(show) ? View.VISIBLE : View.GONE);
-        });
+        viewModel.getQueueItems().observe(getViewLifecycleOwner(), items -> applyQueueFilter());
+        viewModel.getQueueRunning().observe(getViewLifecycleOwner(), running -> updateQueueActionVisibility());
+        viewModel.getRamUsage().observe(getViewLifecycleOwner(), usage -> binding.ramUsageTV.setText(usage));
+        viewModel.getShowRamUsage().observe(getViewLifecycleOwner(), show -> binding.ramUsageTV.setVisibility(Boolean.TRUE.equals(show) ? View.VISIBLE : View.GONE));
     }
 
     private void applyQueueFilter() {
         List<QueueItem> allItems = viewModel.getQueueItems().getValue();
         if (allItems == null) return;
-        
         List<QueueItem> filteredList = new ArrayList<>();
         int checkedId = binding.queueFilterChipGroup.getCheckedChipId();
         
         for (QueueItem item : allItems) {
-            if (checkedId == R.id.filterAllChip) {
-                filteredList.add(item);
-            } else if (checkedId == R.id.filterPendingChip) {
-                if (item.getStatus() == QueueItem.Status.PENDING) {
-                    filteredList.add(item);
-                }
-            } else if (checkedId == R.id.filterProcessingChip) {
-                if (item.getStatus() == QueueItem.Status.PROCESSING
-                        || item.getStatus() == QueueItem.Status.EXPORTING) {
-                    filteredList.add(item);
-                }
-            } else if (checkedId == R.id.filterCompletedChip) {
-                if (item.getStatus() == QueueItem.Status.COMPLETED) {
-                    filteredList.add(item);
-                }
-            } else if (checkedId == R.id.filterFailedChip) {
-                if (item.getStatus() == QueueItem.Status.FAILED || item.getStatus() == QueueItem.Status.CANCELLED) {
-                    filteredList.add(item);
-                }
-            }
+            if (checkedId == R.id.filterAllChip) filteredList.add(item);
+            else if (checkedId == R.id.filterPendingChip) { if (item.getStatus() == QueueItem.Status.PENDING) filteredList.add(item); }
+            else if (checkedId == R.id.filterProcessingChip) { if (item.getStatus() == QueueItem.Status.PROCESSING || item.getStatus() == QueueItem.Status.EXPORTING) filteredList.add(item); }
+            else if (checkedId == R.id.filterCompletedChip) { if (item.getStatus() == QueueItem.Status.COMPLETED) filteredList.add(item); }
+            else if (checkedId == R.id.filterFailedChip) { if (item.getStatus() == QueueItem.Status.FAILED || item.getStatus() == QueueItem.Status.CANCELLED) filteredList.add(item); }
         }
         queueAdapter.setItems(filteredList);
-        
         int done = 0;
-        for (QueueItem item : allItems) {
-            if (item.getStatus() == QueueItem.Status.COMPLETED) done++;
-        }
+        for (QueueItem item : allItems) if (item.getStatus() == QueueItem.Status.COMPLETED) done++;
         String format = viewModel.getBatchFormat().getValue();
         binding.queueSummaryTV.setText(allItems.size() + " videos - " + done + " completed - " + format.toUpperCase(Locale.getDefault()));
-        
         updateQueueActionVisibility();
     }
 
     private void updateQueueActionVisibility() {
         if (binding == null || viewModel == null) return;
-
         boolean running = Boolean.TRUE.equals(viewModel.getQueueRunning().getValue());
         int done = 0;
         List<QueueItem> allItems = viewModel.getQueueItems().getValue();
-        if (allItems != null) {
-            for (QueueItem item : allItems) {
-                if (item.getStatus() == QueueItem.Status.COMPLETED) done++;
-            }
-        }
-
+        if (allItems != null) for (QueueItem item : allItems) if (item.getStatus() == QueueItem.Status.COMPLETED) done++;
         boolean hasCompletedItems = done > 0;
         binding.cancelQueueFAB.setVisibility(running ? View.VISIBLE : View.GONE);
         binding.batchExportFAB.setVisibility(hasCompletedItems ? View.VISIBLE : View.GONE);
@@ -933,8 +769,7 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
                 int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                 if (index >= 0) return cursor.getString(index);
             }
-        } catch (Exception ignored) {
-        }
+        } catch (Exception ignored) { }
         return "Video";
     }
 
@@ -945,40 +780,23 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
             int width = parseMetadataInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
             int height = parseMetadataInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
             int rotation = parseMetadataInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
-            if (rotation == 90 || rotation == 270) {
-                int oldWidth = width;
-                width = height;
-                height = oldWidth;
-            }
+            if (rotation == 90 || rotation == 270) { int oldWidth = width; width = height; height = oldWidth; }
             return height > width;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            try {
-                retriever.release();
-            } catch (Exception ignored) {
-            }
+        } catch (Exception e) { return false; } finally {
+            try { retriever.release(); } catch (Exception ignored) { }
         }
     }
 
     private int parseMetadataInt(String value) {
-        try {
-            return value == null ? 0 : Integer.parseInt(value);
-        } catch (NumberFormatException e) {
-            return 0;
-        }
+        try { return value == null ? 0 : Integer.parseInt(value); } catch (NumberFormatException e) { return 0; }
     }
 
     @Override
     public void onDestroyView() {
-        if (actionMode != null) {
-            actionMode.finish();
-        }
+        if (actionMode != null) actionMode.finish();
         super.onDestroyView();
         binding = null;
     }
-
-    // --- ActionMode Callback Implementation ---
 
     @Override
     public boolean onCreateActionMode(ActionMode mode, Menu menu) {
@@ -988,9 +806,7 @@ public class GenerateFragment extends Fragment implements ActionMode.Callback {
     }
 
     @Override
-    public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-        return false;
-    }
+    public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return false; }
 
     @Override
     public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
