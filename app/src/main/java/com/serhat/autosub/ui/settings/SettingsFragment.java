@@ -21,7 +21,6 @@ import com.serhat.autosub.ui.main.MainViewModel;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 
 public class SettingsFragment extends Fragment {
 
@@ -134,9 +133,9 @@ public class SettingsFragment extends Fragment {
         setupSpinner(binding.whisperLanguageSpinner, languages, viewModel.getWhisperLanguage(), 
             val -> viewModel.setWhisperLanguage(val.equals("Auto") ? "auto" : val.substring(0, 2).toLowerCase()));
 
-        // Whisper Threads
+        // Whisper Threads (AQUI ESTAVA O ERRO, AGORA CORRIGIDO)
         List<String> threads = Arrays.asList("Auto", "1", "2", "4", "6", "8");
-        setupSpinner(binding.whisperThreadCountSpinner, threads, viewModel.getWhisperThreadCount().map(String::valueOf), 
+        setupSpinner(binding.whisperThreadCountSpinner, threads, viewModel.getWhisperThreadCount(), 
             val -> viewModel.setWhisperThreadCount(val.equals("Auto") ? 0 : Integer.parseInt(val)));
 
         // Translation Source
@@ -150,8 +149,8 @@ public class SettingsFragment extends Fragment {
             val -> viewModel.setTranslationTargetLanguage(val.substring(0, 2).toLowerCase()));
     }
 
-    // Função auxiliar para preencher os menus (Spinners) corretamente
-    private void setupSpinner(Spinner spinner, List<String> options, LiveData<String> liveData, OnSpinnerSelected listener) {
+    // Função auxiliar (AGORA ELA ACEITA QUALQUER TIPO DE LIVEDATA E CONVERTE PARA TEXTO)
+    private void setupSpinner(Spinner spinner, List<String> options, LiveData<?> liveData, OnSpinnerSelected listener) {
         if (spinner == null) return;
         
         ArrayAdapter<String> adapter = new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_item, options);
@@ -160,10 +159,11 @@ public class SettingsFragment extends Fragment {
 
         liveData.observe(getViewLifecycleOwner(), value -> {
             if (value != null) {
+                String strValue = String.valueOf(value); // Converte Integer ou String para Texto de forma segura
                 int pos = -1;
                 for (int i = 0; i < options.size(); i++) {
-                    // Verifica se a opção começa com o valor (ex: "English" começa com "en")
-                    if (options.get(i).toLowerCase().startsWith(value.toLowerCase()) || value.equals("auto") && options.get(i).equals("Auto")) {
+                    String opt = options.get(i);
+                    if (opt.equalsIgnoreCase(strValue) || (strValue.equals("auto") && opt.equals("Auto"))) {
                         pos = i;
                         break;
                     }
