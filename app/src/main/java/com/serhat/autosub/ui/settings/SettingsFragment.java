@@ -6,14 +6,22 @@ import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Spinner;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.LiveData;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.serhat.autosub.R;
 import com.serhat.autosub.databinding.FragmentSettingsBinding;
 import com.serhat.autosub.ui.main.MainViewModel;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 
 public class SettingsFragment extends Fragment {
 
@@ -35,12 +43,15 @@ public class SettingsFragment extends Fragment {
         prefs = requireContext().getSharedPreferences("autosub_settings", Context.MODE_PRIVATE);
 
         setupSceneDetection();
-        
-        // Configurações antigas (para não quebrar o app)
         setupOldSettings();
     }
 
+    // ==========================================
+    // FASE 3: DETECÇÃO DE CENA
+    // ==========================================
     private void setupSceneDetection() {
+        if (binding.sceneDetectionSwitch == null) return;
+
         boolean isEnabled = prefs.getBoolean("scene_detection_enabled", true);
         binding.sceneDetectionSwitch.setChecked(isEnabled);
         
@@ -61,8 +72,11 @@ public class SettingsFragment extends Fragment {
         });
     }
 
+    // ==========================================
+    // CONFIGURAÇÕES ANTIGAS (RESTAURADAS)
+    // ==========================================
     private void setupOldSettings() {
-        // Mantém as configurações que você já tinha (batch format, etc)
+        // Batch Format
         viewModel.getBatchFormat().observe(getViewLifecycleOwner(), format -> {
             if ("vtt".equalsIgnoreCase(format)) binding.batchVttBT.setChecked(true);
             else binding.batchSrtBT.setChecked(true);
@@ -70,6 +84,108 @@ public class SettingsFragment extends Fragment {
         binding.batchFormatToggle.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (isChecked) viewModel.setBatchFormat(checkedId == R.id.batchVttBT ? "vtt" : "srt");
         });
+
+        // Max Words Slider
+        viewModel.getSubtitleMaxWords().observe(getViewLifecycleOwner(), maxWords -> {
+            binding.subtitleWordsSlider.setValue(maxWords);
+            binding.subtitleWordsValueTV.setText(maxWords + " words");
+        });
+        binding.subtitleWordsSlider.addOnChangeListener((slider, value, fromUser) -> {
+            int words = (int) value;
+            binding.subtitleWordsValueTV.setText(words + " words");
+            if (fromUser) viewModel.setSubtitleMaxWords(words);
+        });
+
+        // Switches
+        viewModel.getKeepSentencesTogether().observe(getViewLifecycleOwner(), binding.keepSentencesTogetherSwitch::setChecked);
+        binding.keepSentencesTogetherSwitch.setOnCheckedChangeListener((v, isChecked) -> viewModel.setKeepSentencesTogether(isChecked));
+
+        viewModel.getSuppressWhisperSdh().observe(getViewLifecycleOwner(), binding.suppressWhisperSdhSwitch::setChecked);
+        binding.suppressWhisperSdhSwitch.setOnCheckedChangeListener((v, isChecked) -> viewModel.setSuppressWhisperSdh(isChecked));
+
+        viewModel.getWhisperVadEnabled().observe(getViewLifecycleOwner(), binding.whisperVadSwitch::setChecked);
+        binding.whisperVadSwitch.setOnCheckedChangeListener((v, isChecked) -> viewModel.setWhisperVadEnabled(isChecked));
+
+        viewModel.getTranslateSubtitles().observe(getViewLifecycleOwner(), binding.translateSubtitlesSwitch::setChecked);
+        binding.translateSubtitlesSwitch.setOnCheckedChangeListener((v, isChecked) -> viewModel.setTranslateSubtitles(isChecked));
+
+        viewModel.getShowCompletionNotifications().observe(getViewLifecycleOwner(), binding.completionNotificationsSwitch::setChecked);
+        binding.completionNotificationsSwitch.setOnCheckedChangeListener((v, isChecked) -> viewModel.setShowCompletionNotifications(isChecked));
+
+        viewModel.getShowRamUsage().observe(getViewLifecycleOwner(), binding.showRamUsageSwitch::setChecked);
+        binding.showRamUsageSwitch.setOnCheckedChangeListener((v, isChecked) -> viewModel.setShowRamUsage(isChecked));
+
+        // ==========================================
+        // SPINNERS (OS MENUS SUSPENSOS)
+        // ==========================================
+
+        // VAD Model
+        List<String> vadModels = Arrays.asList("WebRTC", "Silero");
+        setupSpinner(binding.whisperVadModelSpinner, vadModels, viewModel.getWhisperVadModel(), 
+            val -> viewModel.setWhisperVadModel(val.equals("Silero") ? "silero" : "webrtc"));
+
+        // VAD Aggressiveness
+        List<String> vadAgg = Arrays.asList("Normal", "Aggressive", "Very Aggressive");
+        setupSpinner(binding.whisperVadAggressivenessSpinner, vadAgg, viewModel.getWhisperVadAggressiveness(), 
+            val -> viewModel.setWhisperVadAggressiveness(val.toLowerCase().replace(" ", "_")));
+
+        // Whisper Language
+        List<String> languages = Arrays.asList("Auto", "English", "Portuguese", "Spanish", "French");
+        setupSpinner(binding.whisperLanguageSpinner, languages, viewModel.getWhisperLanguage(), 
+            val -> viewModel.setWhisperLanguage(val.equals("Auto") ? "auto" : val.substring(0, 2).toLowerCase()));
+
+        // Whisper Threads
+        List<String> threads = Arrays.asList("Auto", "1", "2", "4", "6", "8");
+        setupSpinner(binding.whisperThreadCountSpinner, threads, viewModel.getWhisperThreadCount().map(String::valueOf), 
+            val -> viewModel.setWhisperThreadCount(val.equals("Auto") ? 0 : Integer.parseInt(val)));
+
+        // Translation Source
+        List<String> transSource = Arrays.asList("Auto", "English", "Portuguese", "Spanish");
+        setupSpinner(binding.translationSourceLanguageSpinner, transSource, viewModel.getTranslationSourceLanguage(), 
+            val -> viewModel.setTranslationSourceLanguage(val.equals("Auto") ? "auto" : val.substring(0, 2).toLowerCase()));
+
+        // Translation Target
+        List<String> transTarget = Arrays.asList("Portuguese", "English", "Spanish");
+        setupSpinner(binding.translationTargetLanguageSpinner, transTarget, viewModel.getTranslationTargetLanguage(), 
+            val -> viewModel.setTranslationTargetLanguage(val.substring(0, 2).toLowerCase()));
+    }
+
+    // Função auxiliar para preencher os menus (Spinners) corretamente
+    private void setupSpinner(Spinner spinner, List<String> options, LiveData<String> liveData, OnSpinnerSelected listener) {
+        if (spinner == null) return;
+        
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_item, options);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+
+        liveData.observe(getViewLifecycleOwner(), value -> {
+            if (value != null) {
+                int pos = -1;
+                for (int i = 0; i < options.size(); i++) {
+                    // Verifica se a opção começa com o valor (ex: "English" começa com "en")
+                    if (options.get(i).toLowerCase().startsWith(value.toLowerCase()) || value.equals("auto") && options.get(i).equals("Auto")) {
+                        pos = i;
+                        break;
+                    }
+                }
+                if (pos >= 0 && spinner.getSelectedItemPosition() != pos) {
+                    spinner.setSelection(pos);
+                }
+            }
+        });
+
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                listener.onSelected(options.get(position));
+            }
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+    }
+
+    private interface OnSpinnerSelected {
+        void onSelected(String value);
     }
 
     @Override
