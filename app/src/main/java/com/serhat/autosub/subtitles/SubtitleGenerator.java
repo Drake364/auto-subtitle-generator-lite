@@ -2620,7 +2620,7 @@ public void generateSceneChapters(Uri videoUri, File outputDir, float threshold,
             String inputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
             
             // Agora o comando usa a variável 'threshold' em vez do 0.3 fixo
-            String command = String.format("-i %s -filter:v \"select='gt(scene,%.2f)',showinfo\" -f null -", inputPath, threshold);
+            String command = String.format(java.util.Locale.US, "-i %s -filter:v \"select='gt(scene,%.2f)',showinfo\" -f null -", inputPath, threshold);
             FFmpegSession session = FFmpegKit.execute(command);
             
             String logs = session.getLogsAsString();
