@@ -318,97 +318,33 @@ public class ModelAdapter extends RecyclerView.Adapter<ModelAdapter.ModelViewHol
             }
         }
 
-        private void bindGemma(VoskModelInfo modelInfo) {
-            titleTV.setText(modelInfo.getLanguage());
-            sizeBadgeTV.setText(modelInfo.getSize());
-            applyCardOutline(modelInfo, false);
+private void bindGemma(VoskModelInfo modelInfo) {
+    titleTV.setText(modelInfo.getLanguage());
+    sizeBadgeTV.setText(modelInfo.getSize());
+    applyCardOutline(modelInfo, false);
 
-            if (!gemmaSupported) {
-                detailTV.setText(detailText(modelInfo, "Requires Android 12 or newer"));
-            } else if (gemmaInstalled) {
-                detailTV.setText(detailText(modelInfo, modelInfo.getId() + " - Ready for Shorts extraction"));
-            } else if (gemmaDownloading) {
-                String status = gemmaDownloadStatus.isEmpty() ? "" : " (" + gemmaDownloadStatus + ")";
-                detailTV.setText(detailText(modelInfo,
-                        modelInfo.getId() + " - Downloading " + gemmaDownloadProgress + "%" + status));
-            } else if (gemmaDownloadPaused) {
-                detailTV.setText(detailText(modelInfo,
-                        modelInfo.getId() + " - Paused at " + gemmaDownloadProgress + "%"));
-            } else {
-                detailTV.setText(detailText(modelInfo, modelInfo.getId() + " - " + modelInfo.getLicense()));
-            }
+    detailTV.setText(detailText(modelInfo, "Recurso exclusivo da versão Full do AutoSub"));
+    
+    chipGroup.removeAllViews();
+    addChip("IA");
+    addChip("Shorts");
+    addChip("Bloqueado");
 
-            chipGroup.removeAllViews();
-            addChip(gemmaInstalled ? "Installed" : "Cloud");
-            addChip("AI");
-            addChip("Shorts");
-            addChip("Heavy");
-            if (gemmaDownloading) addChip("Downloading");
-            else if (gemmaDownloadPaused) addChip("Paused");
+    downloadProgress.setVisibility(View.GONE);
+    deleteBT.setVisibility(View.GONE);
+    deleteBT.setOnClickListener(null);
 
-            downloadProgress.setVisibility(gemmaDownloading || gemmaDownloadPaused ? View.VISIBLE : View.GONE);
-            downloadProgress.setProgress(Math.max(0, gemmaDownloadProgress));
-
-            if (gemmaDownloading || gemmaDownloadPaused) {
-                deleteBT.setVisibility(View.VISIBLE);
-                deleteBT.setIconResource(R.drawable.ri_close_line);
-                deleteBT.setText("Cancel");
-                deleteBT.setContentDescription("Cancel Gemma download");
-                deleteBT.setOnClickListener(v -> {
-                    if (listener != null) listener.onCancelDownload(modelInfo);
-                });
-            } else if (gemmaInstalled) {
-                deleteBT.setVisibility(View.VISIBLE);
-                deleteBT.setIconResource(R.drawable.ri_delete_bin_line);
-                deleteBT.setText("Del");
-                deleteBT.setContentDescription("Delete Gemma model");
-                deleteBT.setOnClickListener(v -> {
-                    if (listener != null) listener.onDelete(modelInfo);
-                });
-            } else {
-                deleteBT.setVisibility(View.GONE);
-                deleteBT.setOnClickListener(null);
-            }
-
-            if (!gemmaSupported) {
-                primaryBT.setText("Unavailable");
-                primaryBT.setIconResource(R.drawable.ri_error_warning_line);
-                primaryBT.setContentDescription("Gemma requires Android 12 or newer");
-                primaryBT.setEnabled(false);
-                primaryBT.setOnClickListener(null);
-            } else if (gemmaInstalled) {
-                primaryBT.setText("Ready");
-                primaryBT.setIconResource(R.drawable.ri_checkbox_circle_line);
-                primaryBT.setContentDescription("Gemma is installed");
-                primaryBT.setEnabled(false);
-                primaryBT.setOnClickListener(null);
-            } else if (gemmaDownloading) {
-                primaryBT.setText("Pause");
-                primaryBT.setIconResource(R.drawable.ri_pause_line);
-                primaryBT.setContentDescription("Pause Gemma download " + gemmaDownloadProgress + "%");
-                primaryBT.setEnabled(true);
-                primaryBT.setOnClickListener(v -> {
-                    if (listener != null) listener.onPauseDownload(modelInfo);
-                });
-            } else if (gemmaDownloadPaused) {
-                primaryBT.setText("Resume");
-                primaryBT.setIconResource(R.drawable.ri_play_line);
-                primaryBT.setContentDescription("Resume Gemma download");
-                primaryBT.setEnabled(true);
-                primaryBT.setOnClickListener(v -> {
-                    if (listener != null) listener.onResumeDownload(modelInfo);
-                });
-            } else {
-                primaryBT.setText("Get");
-                primaryBT.setIconResource(R.drawable.ri_download_line);
-                primaryBT.setContentDescription("Download Gemma model");
-                primaryBT.setEnabled(true);
-                primaryBT.setOnClickListener(v -> {
-                    if (listener != null) listener.onDownload(modelInfo);
-                });
-            }
-        }
-
+    // AQUI ESTÁ A TRAVA DA VERSÃO FULL COM O ÍCONE CORRIGIDO
+    primaryBT.setText("Versão Full");
+    primaryBT.setIconResource(R.drawable.ri_error_warning_line); // Ícone de aviso (triângulo)
+    primaryBT.setContentDescription("Disponível apenas na versão Full");
+    primaryBT.setEnabled(true); 
+    primaryBT.setOnClickListener(v -> {
+        android.widget.Toast.makeText(itemView.getContext(), 
+            "A Inteligência Artificial para criar Shorts está disponível apenas na versão Full do AutoSub.", 
+            android.widget.Toast.LENGTH_LONG).show();
+    });
+}
         private void applyCardOutline(VoskModelInfo modelInfo, boolean selected) {
             if (!(itemView instanceof MaterialCardView)) {
                 return;
