@@ -2619,7 +2619,7 @@ public void generateSceneChapters(Uri videoUri, File outputDir, float threshold,
             File exportDir = resolveOutputDir(outputDir);
             String inputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
             
-            // Agora o comando usa a variável 'threshold' em vez do 0.3 fixo
+            // PASSO 1: Varrer o vídeo para encontrar as cenas
             String command = String.format(java.util.Locale.US, "-i %s -filter:v \"select='gt(scene,%.2f)',showinfo\" -f null -", inputPath, threshold);
             FFmpegSession session = FFmpegKit.execute(command);
             
@@ -2638,11 +2638,11 @@ public void generateSceneChapters(Uri videoUri, File outputDir, float threshold,
             
             if (timeStamps.isEmpty()) timeStamps.add("00:00:00.000");
             
+            // PASSO 2: Criar o arquivo TXT temporário com os capítulos
             String videoName = getVideoNameFromUri(videoUri);
-            String uniqueFileName = buildExportFileName("chapters", videoName, "txt");
-            File chapterFile = new File(exportDir, uniqueFileName);
+            File tempChapterFile = new File(context.getCacheDir(), "temp_chapters_" + System.currentTimeMillis() + ".txt");
             
-            try (Writer writer = new OutputStreamWriter(new FileOutputStream(chapterFile), StandardCharsets.UTF_8)) {
+            try (Writer writer = new OutputStreamWriter(new FileOutputStream(tempChapterFile), StandardCharsets.UTF_8)) {
                 writer.write(";FFMETADATA1\n");
                 for (int i = 0; i < timeStamps.size(); i++) {
                     writer.write("[CHAPTER]\nTIMEBASE=1/1000\n");
@@ -2652,7 +2652,25 @@ public void generateSceneChapters(Uri videoUri, File outputDir, float threshold,
                 }
             }
             
-            callback.onScenesDetected(chapterFile.getAbsolutePath(), timeStamps.size());
+            // PASSO 3: Embutir os capítulos no vídeo usando -c copy (rápido e sem perda)
+            String outputFileName = buildExportFileName("chapters", videoName, "mkv");
+            File outputFile = new File(exportDir, outputFileName);
+            
+            String mergeCommand = String.format(java.util.Locale.US, 
+                    "-y -i %s -i %s -map 0 -map_metadata 1 -c copy %s",
+                    inputPath, tempChapterFile.getAbsolutePath(), outputFile.getAbsolutePath());
+            
+            FFmpegSession mergeSession = FFmpegKit.execute(mergeCommand);
+            
+            // PASSO 4: Limpar e retornar
+            if (tempChapterFile.exists()) tempChapterFile.delete();
+            
+            if (ReturnCode.isSuccess(mergeSession.getReturnCode())) {
+                callback.onScenesDetected(outputFile.getAbsolutePath(), timeStamps.size());
+            } else {
+                callback.onError("Falha ao embutir capítulos: " + mergeSession.getLogsAsString());
+            }
+            
         } catch (Exception e) {
             callback.onError(e.getMessage());
         }
