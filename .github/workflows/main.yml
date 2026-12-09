@@ -1,22 +1,40 @@
 name: Build APK
+
 on: [push, workflow_dispatch]
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+
     steps:
-      - uses: actions/checkout@v4
-      - name: set up JDK 17
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
-      - name: Build with Gradle
+
+      - name: Build APK for ${{ matrix.abi }}
         run: ./gradlew assembleDebug
-      - name: Upload APK
+
+      - name: Rename APK
+        run: |
+          APK_DIR=app/build/outputs/apk/debug
+          mv "$APK_DIR/app-${{ matrix.abi }}-debug.apk" \
+             "AutoSubLite-${{ matrix.abi }}.apk"
+
+      - name: Upload APK to artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: '**/*.apk'
-          if-no-files-found: warn
+          name: app-debug-${{ matrix.abi }}
+          path: AutoSubLite-${{ matrix.abi }}.apk
+          if-no-files-found: error
