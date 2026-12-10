@@ -2606,74 +2606,94 @@ public class SubtitleGenerator {
         }
     }
     // ==========================================
-// FASE 3: DETECÇÃO DE CENA (Refinado)
-// ==========================================
-public interface SceneCallback {
-    void onScenesDetected(String filePath, int sceneCount);
-    void onError(String errorMessage);
-}
+    // FASE 3: DETECÇÃO DE CENA (BLINDADO)
+    // ==========================================
+    public interface SceneCallback {
+        void onScenesDetected(String filePath, int sceneCount);
+        void onError(String errorMessage);
+    }
 
-public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
-    executorService.execute(() -> {
-        try {
-            File exportDir = resolveOutputDir(outputDir);
-            String inputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
-            
-            // PASSO 1: Varrer o vídeo para encontrar as cenas
-            String command = String.format(java.util.Locale.US, "-i %s -filter:v \"select='gt(scene,%.2f)',showinfo\" -f null -", inputPath, threshold);
-            FFmpegSession session = FFmpegKit.execute(command);
-            
-            String logs = session.getLogsAsString();
-            List<String> timeStamps = new ArrayList<>();
-            java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("pts_time:([0-9.]+)");
-            java.util.regex.Matcher matcher = pattern.matcher(logs);
-            
-            while (matcher.find()) {
-                try {
-                    double seconds = Double.parseDouble(matcher.group(1));
-                    long ms = (long) (seconds * 1000);
-                    timeStamps.add(formatTime(ms).replace(',', '.'));
-                } catch (Exception ignored) {}
-            }
-            
-            if (timeStamps.isEmpty()) timeStamps.add("00:00:00.000");
-            
-            // PASSO 2: Criar o arquivo TXT temporário com os capítulos
-            String videoName = getVideoNameFromUri(videoUri);
-            File tempChapterFile = new File(context.getCacheDir(), "temp_chapters_" + System.currentTimeMillis() + ".txt");
-            
-            try (Writer writer = new OutputStreamWriter(new FileOutputStream(tempChapterFile), StandardCharsets.UTF_8)) {
-                writer.write(";FFMETADATA1\n");
-                for (int i = 0; i < timeStamps.size(); i++) {
-                    writer.write("[CHAPTER]\nTIMEBASE=1/1000\n");
-                    writer.write("START=" + (long)(Double.parseDouble(timeStamps.get(i).replace(":", "").replace(".", "")) / 10) + "\n");
-                    writer.write("END=999999999\n");
-                    writer.write("title=Cena " + (i + 1) + "\n");
+    public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
+        executorService.execute(() -> {
+            try {
+                File exportDir = resolveOutputDir(outputDir);
+                String inputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
+                
+                // PASSO 1: Varrer o vídeo
+                String command = String.format(java.util.Locale.US, "-i %s -filter:v \"select='gt(scene,%.2f)',showinfo\" -f null -", inputPath, threshold);
+                FFmpegSession session = FFmpegKit.execute(command);
+                
+                String logs = session.getLogsAsString();
+                List<String> timeStamps = new ArrayList<>();
+                java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("pts_time:([0-9.]+)");
+                java.util.regex.Matcher matcher = pattern.matcher(logs);
+                
+                while (matcher.find()) {
+                    try {
+                        double seconds = Double.parseDouble(matcher.group(1));
+                        long ms = (long) (seconds * 1000);
+                        timeStamps.add(formatTime(ms).replace(',', '.'));
+                    } catch (Exception ignored) {}
                 }
+                
+                if (timeStamps.isEmpty()) timeStamps.add("00:00:00.000");
+                
+                // PASSO 2: Criar o arquivo TXT com a MATEMÁTICA CORRETA
+                String videoName = getVideoNameFromUri(videoUri);
+                File tempChapterFile = new File(context.getCacheDir(), "temp_chapters_" + System.currentTimeMillis() + ".txt");
+                
+                try (Writer writer = new OutputStreamWriter(new FileOutputStream(tempChapterFile), StandardCharsets.UTF_8)) {
+                    writer.write(";FFMETADATA1\n");
+                    for (int i = 0; i < timeStamps.size(); i++) {
+                        long startMs = parseTimeToMs(timeStamps.get(i)); // Chama a função correta
+                        writer.write("[CHAPTER]\nTIMEBASE=1/1000\n");
+                        writer.write("START=" + startMs + "\n");
+                        writer.write("END=999999999\n");
+                        writer.write("title=Cena " + (i + 1) + "\n");
+                    }
+                    writer.write("\n"); // Linha extra para garantir
+                }
+                
+                // PASSO 3: Embutir os capítulos (COM A FLAG -f ffmetadata)
+                String outputFileName = buildExportFileName("chapters", videoName, "mkv");
+                File outputFile = new File(exportDir, outputFileName);
+                
+                String mergeCommand = String.format(java.util.Locale.US, 
+                        "-y -i %s -f ffmetadata -i %s -map 0 -c copy -map_metadata 1 %s",
+                        inputPath, tempChapterFile.getAbsolutePath(), outputFile.getAbsolutePath());
+                
+                FFmpegSession mergeSession = FFmpegKit.execute(mergeCommand);
+                
+                // PASSO 4: Limpar e retornar
+                if (tempChapterFile.exists()) tempChapterFile.delete();
+                
+                if (ReturnCode.isSuccess(mergeSession.getReturnCode())) {
+                    callback.onScenesDetected(outputFile.getAbsolutePath(), timeStamps.size());
+                } else {
+                    // Limita o erro a 200 caracteres para caber na tela
+                    String errorLog = mergeSession.getLogsAsString();
+                    if (errorLog.length() > 200) errorLog = errorLog.substring(0, 200) + "...";
+                    callback.onError("Erro FFmpeg: " + errorLog);
+                }
+                
+            } catch (Exception e) {
+                callback.onError(e.getMessage());
             }
-            
-            // PASSO 3: Embutir os capítulos no vídeo usando -c copy (rápido e sem perda)
-            String outputFileName = buildExportFileName("chapters", videoName, "mkv");
-            File outputFile = new File(exportDir, outputFileName);
-            
-            String mergeCommand = String.format(java.util.Locale.US, 
-                    "-y -i %s -i %s -map 0 -map_metadata 1 -c copy %s",
-                    inputPath, tempChapterFile.getAbsolutePath(), outputFile.getAbsolutePath());
-            
-            FFmpegSession mergeSession = FFmpegKit.execute(mergeCommand);
-            
-            // PASSO 4: Limpar e retornar
-            if (tempChapterFile.exists()) tempChapterFile.delete();
-            
-            if (ReturnCode.isSuccess(mergeSession.getReturnCode())) {
-                callback.onScenesDetected(outputFile.getAbsolutePath(), timeStamps.size());
-            } else {
-                callback.onError("Falha ao embutir capítulos: " + mergeSession.getLogsAsString());
+        });
+    }
+
+    // FUNÇÃO AUXILIAR PARA CONVERTER O TEMPO SEM BUGAR
+    private long parseTimeToMs(String timeStr) {
+        try {
+            String[] parts = timeStr.split("[:.]");
+            if (parts.length == 4) {
+                long h = Long.parseLong(parts[0]);
+                long m = Long.parseLong(parts[1]);
+                long s = Long.parseLong(parts[2]);
+                long ms = Long.parseLong(parts[3]);
+                return (h * 3600000) + (m * 60000) + (s * 1000) + ms;
             }
-            
-        } catch (Exception e) {
-            callback.onError(e.getMessage());
-        }
-    });
-}
+        } catch (Exception ignored) {}
+        return 0;
+    }
 }
