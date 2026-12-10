@@ -2700,18 +2700,5 @@ public void generateSceneChapters(Uri videoUri, File outputDir, float threshold,
         }
     });
 }
-    // FUNÇÃO AUXILIAR PARA CONVERTER O TEMPO SEM BUGAR
-    private long parseTimeToMs(String timeStr) {
-        try {
-            String[] parts = timeStr.split("[:.]");
-            if (parts.length == 4) {
-                long h = Long.parseLong(parts[0]);
-                long m = Long.parseLong(parts[1]);
-                long s = Long.parseLong(parts[2]);
-                long ms = Long.parseLong(parts[3]);
-                return (h * 3600000) + (m * 60000) + (s * 1000) + ms;
-            }
-        } catch (Exception ignored) {}
-        return 0;
     }
-}
+
