@@ -10,6 +10,8 @@ import com.arthenica.ffmpegkit.FFmpegKit;
 import com.arthenica.ffmpegkit.FFmpegSession;
 import com.arthenica.ffmpegkit.ReturnCode;
 import com.arthenica.ffmpegkit.FFmpegKitConfig;
+import com.arthenica.ffmpegkit.FFprobeKit;
+import com.arthenica.ffmpegkit.MediaInformation;
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.common.model.DownloadConditions;
 import com.google.mlkit.nl.translate.TranslateLanguage;
@@ -2605,100 +2607,117 @@ public class SubtitleGenerator {
             this.originalStartSample = originalStartSample;
         }
     }
+
     // ==========================================
-    // FASE 3: DETECÇÃO DE CENA (BLINDADO)
+    // FASE 3: DETECÇÃO DE CENA (OTIMIZADA COM FFPROBE)
     // ==========================================
     public interface SceneCallback {
         void onScenesDetected(String filePath, int sceneCount);
         void onError(String errorMessage);
     }
 
-// ==========================================
-// FASE 3: DETECÇÃO DE CENA (CORRIGIDA E BLINDADA)
-// ==========================================
-public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
-    executorService.execute(() -> {
-        try {
-            File exportDir = resolveOutputDir(outputDir);
-            String inputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
-            
-            // PASSO 1: Varrer o vídeo para achar as cenas
-            String command = String.format(java.util.Locale.US, "-i %s -filter:v \"select='gt(scene,%.2f)',showinfo\" -f null -", inputPath, threshold);
-            FFmpegSession session = FFmpegKit.execute(command);
-            
-            String logs = session.getLogsAsString();
-            List<Long> timeStampsMs = new ArrayList<>();
-            java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("pts_time:([0-9.]+)");
-            java.util.regex.Matcher matcher = pattern.matcher(logs);
-            
-            while (matcher.find()) {
+    public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
+        executorService.execute(() -> {
+            try {
+                File exportDir = resolveOutputDir(outputDir);
+                // Aspas duplas protegem o caminho SAF contra erros (2000/2003)
+                String rawInputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
+                String inputPath = "\"" + rawInputPath + "\"";
+                
+                // 1. Descobrir a duração total do vídeo (FFprobe)
+                long totalMs = 0;
                 try {
-                    double seconds = Double.parseDouble(matcher.group(1));
-                    long ms = (long) (seconds * 1000);
-                    timeStampsMs.add(ms);
-                } catch (Exception ignored) {}
-            }
-            
-            if (timeStampsMs.isEmpty()) timeStampsMs.add(0L);
-            
-            // PASSO 2: Criar o arquivo TXT com a MATEMÁTICA CORRETA
-            String videoName = getVideoNameFromUri(videoUri);
-            File tempChapterFile = new File(context.getCacheDir(), "temp_chapters_" + System.currentTimeMillis() + ".txt");
-            
-            try (Writer writer = new OutputStreamWriter(new FileOutputStream(tempChapterFile), StandardCharsets.UTF_8)) {
-                writer.write(";FFMETADATA1\n");
-                for (int i = 0; i < timeStampsMs.size(); i++) {
-                    long startMs = timeStampsMs.get(i);
-                    // O END de uma cena deve ser o START da próxima cena. A última cena usa um valor alto.
-                    long endMs = (i < timeStampsMs.size() - 1) ? timeStampsMs.get(i + 1) : 999999999L;
-                    
-                    writer.write("[CHAPTER]\n");
-                    writer.write("TIMEBASE=1/1000\n");
-                    writer.write("START=" + startMs + "\n");
-                    writer.write("END=" + endMs + "\n");
-                    writer.write("title=Cena " + (i + 1) + "\n");
-                }
-                writer.write("\n");
-            }
-            
-            // PASSO 3: Gerar o MKV no CACHE privado (Evita bloqueio do Android 11+)
-            String outputFileName = buildExportFileName("chapters", videoName, "mkv");
-            File finalOutputFile = new File(exportDir, outputFileName);
-            File tempOutputFile = new File(context.getCacheDir(), "temp_mkv_" + System.currentTimeMillis() + ".mkv");
-            
-            // Adicionado -map_chapters 1 e -f ffmetadata
-            String mergeCommand = String.format(java.util.Locale.US, 
-                    "-y -i %s -f ffmetadata -i %s -map 0 -c copy -map_metadata 1 -map_chapters 1 %s",
-                    inputPath, tempChapterFile.getAbsolutePath(), tempOutputFile.getAbsolutePath());
-            
-            FFmpegSession mergeSession = FFmpegKit.execute(mergeCommand);
-            
-            // PASSO 4: Limpar temporários e copiar para a pasta pública
-            if (tempChapterFile.exists()) tempChapterFile.delete();
-            
-            if (ReturnCode.isSuccess(mergeSession.getReturnCode())) {
-                // Copia o arquivo do Cache (privado) para a pasta pública escolhida
-                try (FileInputStream in = new FileInputStream(tempOutputFile);
-                     FileOutputStream out = new FileOutputStream(finalOutputFile)) {
-                    byte[] buf = new byte[8192];
-                    int len;
-                    while ((len = in.read(buf)) > 0) {
-                        out.write(buf, 0, len);
+                    MediaInformation info = FFprobeKit.getMediaInformation(rawInputPath).getMediaInformation();
+                    if (info != null && info.getDuration() != null) {
+                        totalMs = Math.round(Double.parseDouble(info.getDuration()) * 1000);
                     }
-                } finally {
-                    tempOutputFile.delete(); // Deleta o cache para não entupir o celular
-                }
-                callback.onScenesDetected(finalOutputFile.getAbsolutePath(), timeStampsMs.size());
-            } else {
-                String errorLog = mergeSession.getLogsAsString();
-                if (errorLog.length() > 300) errorLog = errorLog.substring(0, 300) + "...";
-                callback.onError("Erro FFmpeg: " + errorLog);
-            }
-            
-        } catch (Exception e) {
-            callback.onError(e.getMessage() != null ? e.getMessage() : "Erro desconhecido");
-        }
-    });
-}
-    }
+                } catch (Exception ignored) {}
 
+                // 2. Varrer o vídeo com scale=320 (ultra rápido) e threshold
+                String command = String.format(java.util.Locale.US, 
+                    "-i %s -filter:v \"scale=320:-1,select='gt(scene,%.2f)',showinfo\" -f null -", 
+                    inputPath, threshold);
+                FFmpegSession session = FFmpegKit.execute(command);
+                
+                String logs = session.getLogsAsString();
+                List<Long> timeStampsMs = new ArrayList<>();
+                timeStampsMs.add(0L); // Cena 1 começa sempre no 0
+                
+                java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("pts_time:([0-9.]+)");
+                java.util.regex.Matcher matcher = pattern.matcher(logs);
+                
+                while (matcher.find()) {
+                    try {
+                        double seconds = Double.parseDouble(matcher.group(1));
+                        long ms = Math.round(seconds * 1000);
+                        // Filtro: ignora cortes com menos de 10 segundos da cena anterior
+                        if (ms - timeStampsMs.get(timeStampsMs.size() - 1) > 10000) {
+                            timeStampsMs.add(ms);
+                        }
+                    } catch (Exception ignored) {}
+                }
+                
+                // 3. Montar o arquivo TXT com a matemática perfeita
+                String videoName = getVideoNameFromUri(videoUri);
+                File tempChapterFile = new File(context.getCacheDir(), "temp_chapters_" + System.currentTimeMillis() + ".txt");
+                
+                try (Writer writer = new OutputStreamWriter(new FileOutputStream(tempChapterFile), StandardCharsets.UTF_8)) {
+                    writer.write(";FFMETADATA1\n");
+                    for (int i = 0; i < timeStampsMs.size(); i++) {
+                        long start = timeStampsMs.get(i);
+                        // O END de uma cena é o START da próxima. A última cena usa o tempo total (totalMs).
+                        long end = (i + 1 < timeStampsMs.size()) ? timeStampsMs.get(i + 1) - 1 : totalMs;
+                        
+                        writer.write("[CHAPTER]\n");
+                        writer.write("TIMEBASE=1/1000\n");
+                        writer.write("START=" + start + "\n");
+                        writer.write("END=" + end + "\n");
+                        writer.write("title=Capítulo " + (i + 1) + "\n");
+                    }
+                    writer.write("\n");
+                }
+                
+                // 4. Gerar o MKV no CACHE privado (Evita bloqueio do Android 11+)
+                String outputFileName = buildExportFileName("chapters", videoName, "mkv");
+                File finalOutputFile = new File(exportDir, outputFileName);
+                File tempOutputFile = new File(context.getCacheDir(), "temp_mkv_" + System.currentTimeMillis() + ".mkv");
+                
+                // Comando com -map_chapters 1 (obrigatório) e -f ffmetadata
+                String mergeCommand = String.format(java.util.Locale.US, 
+                        "-y -i %s -f ffmetadata -i \"%s\" -map 0 -codec copy -map_metadata 1 -map_chapters 1 \"%s\"",
+                        inputPath, tempChapterFile.getAbsolutePath(), tempOutputFile.getAbsolutePath());
+                
+                FFmpegSession mergeSession = FFmpegKit.execute(mergeCommand);
+                
+                // 5. Limpar e copiar para a pasta pública
+                if (tempChapterFile.exists()) tempChapterFile.delete();
+                
+                if (ReturnCode.isSuccess(mergeSession.getReturnCode())) {
+                    try (FileInputStream in = new FileInputStream(tempOutputFile);
+                         FileOutputStream out = new FileOutputStream(finalOutputFile)) {
+                        byte[] buf = new byte[8192];
+                        int len;
+                        while ((len = in.read(buf)) > 0) {
+                            out.write(buf, 0, len);
+                        }
+                    } finally {
+                        tempOutputFile.delete();
+                    }
+                    callback.onScenesDetected(finalOutputFile.getAbsolutePath(), timeStampsMs.size());
+                } else {
+                    String errorLog = mergeSession.getLogsAsString();
+                    // Pega o final do log para mostrar o erro real do FFmpeg
+                    if (errorLog != null && errorLog.length() > 300) {
+                        errorLog = "..." + errorLog.substring(errorLog.length() - 300);
+                    } else if (errorLog == null) {
+                        errorLog = "Erro desconhecido no FFmpeg";
+                    }
+                    callback.onError("Erro FFmpeg: " + errorLog);
+                }
+                
+            } catch (Exception e) {
+                callback.onError(e.getMessage() != null ? e.getMessage() : "Erro desconhecido");
+            }
+        });
+    }
+}
