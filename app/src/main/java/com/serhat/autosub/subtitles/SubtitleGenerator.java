@@ -2609,7 +2609,7 @@ public class SubtitleGenerator {
     }
 
     // ==========================================
-    // FASE 3: DETECÇÃO DE CENA (OTIMIZADA COM FFPROBE)
+    // FASE 3: DETECÇÃO DE CENA (COM PROTEÇÃO E PERMISSÃO)
     // ==========================================
     public interface SceneCallback {
         void onScenesDetected(String filePath, int sceneCount);
@@ -2619,7 +2619,27 @@ public class SubtitleGenerator {
     public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
         executorService.execute(() -> {
             try {
+                // PROTEÇÃO 1: Cancela qualquer FFmpeg que tenha travado antes
+                FFmpegKit.cancel(); 
+
+                // VERIFICAÇÃO DE PERMISSÃO (ANDROID 11+)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    if (!android.os.Environment.isExternalStorageManager()) {
+                        android.content.Intent intent = new android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                        intent.setData(android.net.Uri.parse("package:" + context.getPackageName()));
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                        context.startActivity(intent);
+                        callback.onError("Por favor, permita o 'Acesso a todos os arquivos' nas configurações para continuar.");
+                        return;
+                    }
+                }
+
                 File exportDir = resolveOutputDir(outputDir);
+                // PROTEÇÃO 2: Garante que a pasta AutoSub exista fisicamente
+                if (!exportDir.exists()) {
+                    exportDir.mkdirs();
+                }
+
                 // Aspas duplas protegem o caminho SAF contra erros (2000/2003)
                 String rawInputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
                 String inputPath = "\"" + rawInputPath + "\"";
@@ -2635,7 +2655,7 @@ public class SubtitleGenerator {
 
                 // 2. Varrer o vídeo com scale=320 (ultra rápido) e threshold
                 String command = String.format(java.util.Locale.US, 
-                    "-i %s -filter:v \"scale=320:-1,select='gt(scene,%.2f)',showinfo\" -f null -", 
+                    "-nostdin -i %s -filter:v \"scale=320:-1,select='gt(scene,%.2f)',showinfo\" -f null -", 
                     inputPath, threshold);
                 FFmpegSession session = FFmpegKit.execute(command);
                 
@@ -2644,7 +2664,7 @@ public class SubtitleGenerator {
                 timeStampsMs.add(0L); // Cena 1 começa sempre no 0
                 
                 java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("pts_time:([0-9.]+)");
-                java.util.regex.Matcher matcher = pattern.matcher(logs);
+                java.util.regex.Matcher matcher = pattern.matcher(logs != null ? logs : "");
                 
                 while (matcher.find()) {
                     try {
@@ -2666,7 +2686,7 @@ public class SubtitleGenerator {
                     for (int i = 0; i < timeStampsMs.size(); i++) {
                         long start = timeStampsMs.get(i);
                         // O END de uma cena é o START da próxima. A última cena usa o tempo total (totalMs).
-                        long end = (i + 1 < timeStampsMs.size()) ? timeStampsMs.get(i + 1) - 1 : totalMs;
+                        long end = (i + 1 < timeStampsMs.size()) ? timeStampsMs.get(i + 1) - 1 : (totalMs > 0 ? totalMs : 999999999L);
                         
                         writer.write("[CHAPTER]\n");
                         writer.write("TIMEBASE=1/1000\n");
@@ -2684,7 +2704,7 @@ public class SubtitleGenerator {
                 
                 // Comando com -map_chapters 1 (obrigatório) e -f ffmetadata
                 String mergeCommand = String.format(java.util.Locale.US, 
-                        "-y -i %s -f ffmetadata -i \"%s\" -map 0 -codec copy -map_metadata 1 -map_chapters 1 \"%s\"",
+                        "-nostdin -y -i %s -f ffmetadata -i \"%s\" -map 0 -codec copy -map_metadata 1 -map_chapters 1 \"%s\"",
                         inputPath, tempChapterFile.getAbsolutePath(), tempOutputFile.getAbsolutePath());
                 
                 FFmpegSession mergeSession = FFmpegKit.execute(mergeCommand);
