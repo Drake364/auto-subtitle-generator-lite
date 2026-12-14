@@ -2472,7 +2472,7 @@ public class SubtitleGenerator {
 
     private static class SpeechWindow {
         private final long startSample;
-        private final long endSample;
+        private long endSample;
 
         private SpeechWindow(long startSample, long endSample) {
             this.startSample = startSample;
