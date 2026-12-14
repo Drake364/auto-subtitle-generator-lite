@@ -2616,40 +2616,6 @@ public class SubtitleGenerator {
         void onError(String errorMessage);
     }
 
-     publicvoid generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
-        executorService.execute(() -> {
-            try {
-                FFmpegKit.cancel();
-
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    if (!android.os.Environment.isExternalStorageManager()) {
-                        android.content.Intent intent = new android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-                        intent.setData(android.net.Uri.parse("package:" + context.getPackageName()));
-                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                        context.startActivity(intent);
-                        callback.onError("Por favor, permita o 'Acesso a todos os arquivos' nas configurações para continuar.");
-                        return;
-                    }
-                }
-
-                File exportDir = resolveOutputDir(outputDir);
-                if (!exportDir.exists()) {
-                    exportDir.mkdirs();
-                }
-
-                String inputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
-
-                long totalMs = 999999999L;
-                try {
-                    MediaInformation mediaInfo = FFprobeKit.getMediaInformation(inputPath).getMediaInformation();
-                    if (mediaInfo != null && mediaInfo.getDuration() != null) {
-                        double durationSec = Double.parseDouble(mediaInfo.getDuration());
-                        if (durationSec > 0) {
-                            totalMs = Math.round(durationSec * 1000.0);
-                        }
-                    }
-                } catch (Exception ignored) {}
-
     public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
         executorService.execute(() -> {
             File tempInputVideo = null;
@@ -2787,5 +2753,4 @@ public class SubtitleGenerator {
             }
         });
     }
-
 }
