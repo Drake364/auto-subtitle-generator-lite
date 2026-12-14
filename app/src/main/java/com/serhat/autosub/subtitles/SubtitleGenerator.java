@@ -2616,7 +2616,7 @@ public class SubtitleGenerator {
         void onError(String errorMessage);
     }
 
-    public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
+     publicvoid generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
         executorService.execute(() -> {
             try {
                 FFmpegKit.cancel();
@@ -2650,9 +2650,57 @@ public class SubtitleGenerator {
                     }
                 } catch (Exception ignored) {}
 
+    public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
+        executorService.execute(() -> {
+            File tempInputVideo = null;
+            File tempChapterFile = null;
+            File tempOutputFile = null;
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    if (!android.os.Environment.isExternalStorageManager()) {
+                        android.content.Intent intent = new android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                        intent.setData(android.net.Uri.parse("package:" + context.getPackageName()));
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                        context.startActivity(intent);
+                        callback.onError("Por favor, permita o 'Acesso a todos os arquivos' nas configurações para continuar.");
+                        return;
+                    }
+                }
+
+                File exportDir = resolveOutputDir(outputDir);
+                if (!exportDir.exists()) {
+                    exportDir.mkdirs();
+                }
+
+                tempInputVideo = File.createTempFile("scene_input_", ".mp4", context.getCacheDir());
+                try (InputStream in = context.getContentResolver().openInputStream(videoUri);
+                     FileOutputStream out = new FileOutputStream(tempInputVideo)) {
+                    if (in == null) {
+                        throw new IOException("Não foi possível abrir o vídeo selecionado.");
+                    }
+                    byte[] buf = new byte[8192];
+                    int len;
+                    while ((len = in.read(buf)) > 0) {
+                        out.write(buf, 0, len);
+                    }
+                }
+
+                String safeInputPath = tempInputVideo.getAbsolutePath();
+
+                long totalMs = 999999999L;
+                try {
+                    MediaInformation mediaInfo = FFprobeKit.getMediaInformation(safeInputPath).getMediaInformation();
+                    if (mediaInfo != null && mediaInfo.getDuration() != null) {
+                        double durationSec = Double.parseDouble(mediaInfo.getDuration());
+                        if (durationSec > 0) {
+                            totalMs = Math.round(durationSec * 1000.0);
+                        }
+                    }
+                } catch (Exception ignored) {}
+
                 String command = String.format(java.util.Locale.US,
-                    "-nostdin -i \"%s\" -filter:v \"scale=320:-1,select='gt(scene,%.2f)',showinfo\" -f null -",
-                    inputPath, threshold);
+                        "-nostdin -i \"%s\" -filter:v \"scale=320:-1,select='gt(scene,%.2f)',showinfo\" -f null -",
+                        safeInputPath, threshold);
 
                 FFmpegSession session = FFmpegKit.execute(command);
 
@@ -2678,13 +2726,15 @@ public class SubtitleGenerator {
                 }
 
                 String videoName = getVideoNameFromUri(videoUri);
-                File tempChapterFile = new File(context.getCacheDir(), "temp_chapters_" + System.currentTimeMillis() + ".txt");
+                tempChapterFile = new File(context.getCacheDir(), "temp_chapters_" + System.currentTimeMillis() + ".txt");
 
                 try (Writer writer = new OutputStreamWriter(new FileOutputStream(tempChapterFile), StandardCharsets.UTF_8)) {
                     writer.write(";FFMETADATA1\n");
                     for (int i = 0; i < timeStampsMs.size(); i++) {
                         long start = timeStampsMs.get(i);
-                        long end = (i + 1 < timeStampsMs.size()) ? Math.max(start + 1, timeStampsMs.get(i + 1) - 1) : Math.max(start + 1, totalMs);
+                        long end = (i + 1 < timeStampsMs.size())
+                                ? Math.max(start + 1, timeStampsMs.get(i + 1) - 1)
+                                : Math.max(start + 1, totalMs);
 
                         writer.write("[CHAPTER]\n");
                         writer.write("TIMEBASE=1/1000\n");
@@ -2697,15 +2747,13 @@ public class SubtitleGenerator {
 
                 String outputFileName = buildExportFileName("chapters", videoName, "mkv");
                 File finalOutputFile = new File(exportDir, outputFileName);
-                File tempOutputFile = new File(context.getCacheDir(), "temp_mkv_" + System.currentTimeMillis() + ".mkv");
+                tempOutputFile = new File(context.getCacheDir(), "temp_mkv_" + System.currentTimeMillis() + ".mkv");
 
                 String mergeCommand = String.format(java.util.Locale.US,
                         "-y -i \"%s\" -f ffmetadata -i \"%s\" -map 0:v -map 0:a? -c copy -map_metadata 1 -map_chapters 1 \"%s\"",
-                        inputPath, tempChapterFile.getAbsolutePath(), tempOutputFile.getAbsolutePath());
+                        safeInputPath, tempChapterFile.getAbsolutePath(), tempOutputFile.getAbsolutePath());
 
                 FFmpegSession mergeSession = FFmpegKit.execute(mergeCommand);
-
-                if (tempChapterFile.exists()) tempChapterFile.delete();
 
                 if (ReturnCode.isSuccess(mergeSession.getReturnCode())) {
                     try (FileInputStream in = new FileInputStream(tempOutputFile);
@@ -2715,14 +2763,10 @@ public class SubtitleGenerator {
                         while ((len = in.read(buf)) > 0) {
                             out.write(buf, 0, len);
                         }
-                    } finally {
-                        tempOutputFile.delete();
                     }
                     callback.onScenesDetected(finalOutputFile.getAbsolutePath(), timeStampsMs.size());
                 } else {
                     String errorLog = mergeSession.getLogsAsString();
-
-                    // --- INÍCIO DO SALVAMENTO DO LOG PARA DEBUG ---
                     try {
                         File logFile = new File(exportDir, "ERRO_FFMPEG_DEBUG.txt");
                         try (Writer logWriter = new OutputStreamWriter(new FileOutputStream(logFile), StandardCharsets.UTF_8)) {
@@ -2732,14 +2776,16 @@ public class SubtitleGenerator {
                     } catch (Exception e) {
                         DebugLog.e(TAG, "Falha ao salvar log de erro", e);
                     }
-                    // --- FIM DO SALVAMENTO DO LOG ---
-
                     callback.onError("Falha no FFmpeg. Um arquivo 'ERRO_FFMPEG_DEBUG.txt' foi salvo na sua pasta de exportação.");
                 }
-
             } catch (Exception e) {
                 callback.onError(e.getMessage() != null ? e.getMessage() : "Erro desconhecido");
+            } finally {
+                if (tempInputVideo != null && tempInputVideo.exists()) tempInputVideo.delete();
+                if (tempChapterFile != null && tempChapterFile.exists()) tempChapterFile.delete();
+                if (tempOutputFile != null && tempOutputFile.exists()) tempOutputFile.delete();
             }
         });
     }
+
 }
