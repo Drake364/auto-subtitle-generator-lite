@@ -2472,7 +2472,7 @@ public class SubtitleGenerator {
 
     private static class SpeechWindow {
         private final long startSample;
-        private long endSample;
+        private final long endSample;
 
         private SpeechWindow(long startSample, long endSample) {
             this.startSample = startSample;
@@ -2619,7 +2619,7 @@ public class SubtitleGenerator {
     public void generateSceneChapters(Uri videoUri, File outputDir, float threshold, SceneCallback callback) {
         executorService.execute(() -> {
             try {
-                FFmpegKit.cancel(); 
+                FFmpegKit.cancel();
 
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                     if (!android.os.Environment.isExternalStorageManager()) {
@@ -2638,22 +2638,31 @@ public class SubtitleGenerator {
                 }
 
                 String inputPath = FFmpegKitConfig.getSafParameterForRead(context, videoUri);
-                
-                long totalMs = 999999999L; 
 
-                String command = String.format(java.util.Locale.US, 
-                    "-nostdin -i %s -filter:v \"scale=320:-1,select='gt(scene,%.2f)',showinfo\" -f null -", 
+                long totalMs = 999999999L;
+                try {
+                    MediaInformation mediaInfo = FFprobeKit.getMediaInformation(inputPath).getMediaInformation();
+                    if (mediaInfo != null && mediaInfo.getDuration() != null) {
+                        double durationSec = Double.parseDouble(mediaInfo.getDuration());
+                        if (durationSec > 0) {
+                            totalMs = Math.round(durationSec * 1000.0);
+                        }
+                    }
+                } catch (Exception ignored) {}
+
+                String command = String.format(java.util.Locale.US,
+                    "-nostdin -i \"%s\" -filter:v \"scale=320:-1,select='gt(scene,%.2f)',showinfo\" -f null -",
                     inputPath, threshold);
-                
+
                 FFmpegSession session = FFmpegKit.execute(command);
-                
+
                 String logs = session.getLogsAsString();
                 List<Long> timeStampsMs = new ArrayList<>();
-                timeStampsMs.add(0L); 
-                
+                timeStampsMs.add(0L);
+
                 java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("pts_time:([0-9.]+)");
                 java.util.regex.Matcher matcher = pattern.matcher(logs != null ? logs : "");
-                
+
                 while (matcher.find()) {
                     try {
                         double seconds = Double.parseDouble(matcher.group(1));
@@ -2663,16 +2672,20 @@ public class SubtitleGenerator {
                         }
                     } catch (Exception ignored) {}
                 }
-                
+
+                if (timeStampsMs.size() > 1 && timeStampsMs.get(timeStampsMs.size() - 1) >= totalMs) {
+                    totalMs = timeStampsMs.get(timeStampsMs.size() - 1) + 5000L;
+                }
+
                 String videoName = getVideoNameFromUri(videoUri);
                 File tempChapterFile = new File(context.getCacheDir(), "temp_chapters_" + System.currentTimeMillis() + ".txt");
-                
+
                 try (Writer writer = new OutputStreamWriter(new FileOutputStream(tempChapterFile), StandardCharsets.UTF_8)) {
                     writer.write(";FFMETADATA1\n");
                     for (int i = 0; i < timeStampsMs.size(); i++) {
                         long start = timeStampsMs.get(i);
-                        long end = (i + 1 < timeStampsMs.size()) ? timeStampsMs.get(i + 1) - 1 : totalMs;
-                        
+                        long end = (i + 1 < timeStampsMs.size()) ? Math.max(start + 1, timeStampsMs.get(i + 1) - 1) : Math.max(start + 1, totalMs);
+
                         writer.write("[CHAPTER]\n");
                         writer.write("TIMEBASE=1/1000\n");
                         writer.write("START=" + start + "\n");
@@ -2681,19 +2694,19 @@ public class SubtitleGenerator {
                     }
                     writer.write("\n");
                 }
-                
+
                 String outputFileName = buildExportFileName("chapters", videoName, "mkv");
                 File finalOutputFile = new File(exportDir, outputFileName);
                 File tempOutputFile = new File(context.getCacheDir(), "temp_mkv_" + System.currentTimeMillis() + ".mkv");
-                
-                String mergeCommand = String.format(java.util.Locale.US, 
-                        "-y -i %s -f ffmetadata -i %s -map 0:v -map 0:a? -c copy -map_metadata 1 -map_chapters 1 %s",
+
+                String mergeCommand = String.format(java.util.Locale.US,
+                        "-y -i \"%s\" -f ffmetadata -i \"%s\" -map 0:v -map 0:a? -c copy -map_metadata 1 -map_chapters 1 \"%s\"",
                         inputPath, tempChapterFile.getAbsolutePath(), tempOutputFile.getAbsolutePath());
-                
+
                 FFmpegSession mergeSession = FFmpegKit.execute(mergeCommand);
-                
+
                 if (tempChapterFile.exists()) tempChapterFile.delete();
-                
+
                 if (ReturnCode.isSuccess(mergeSession.getReturnCode())) {
                     try (FileInputStream in = new FileInputStream(tempOutputFile);
                          FileOutputStream out = new FileOutputStream(finalOutputFile)) {
@@ -2708,7 +2721,7 @@ public class SubtitleGenerator {
                     callback.onScenesDetected(finalOutputFile.getAbsolutePath(), timeStampsMs.size());
                 } else {
                     String errorLog = mergeSession.getLogsAsString();
-                    
+
                     // --- INÍCIO DO SALVAMENTO DO LOG PARA DEBUG ---
                     try {
                         File logFile = new File(exportDir, "ERRO_FFMPEG_DEBUG.txt");
@@ -2723,7 +2736,7 @@ public class SubtitleGenerator {
 
                     callback.onError("Falha no FFmpeg. Um arquivo 'ERRO_FFMPEG_DEBUG.txt' foi salvo na sua pasta de exportação.");
                 }
-                
+
             } catch (Exception e) {
                 callback.onError(e.getMessage() != null ? e.getMessage() : "Erro desconhecido");
             }
