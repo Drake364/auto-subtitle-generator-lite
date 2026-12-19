@@ -273,3 +273,82 @@ The app module uses:
 - [Material Components for Android](https://github.com/material-components/material-components-android)
 </content>
 </invoke>
+
+
+# AutoSub Lite 🎬🐉
+
+Versão customizada (fork) do projeto original [auto-subtitle-generator](https://github.com/Serkali-sudo/auto-subtitle-generator), adaptada para uso 100% offline em dispositivos com recursos limitados (foco no Moto G53 - 4 GB RAM), com foco em vídeos longos e legendas duplas (Inglês/Português).
+
+---
+
+## 🤝 Créditos e Agradecimentos
+
+- **Autor original:** [Serkali-sudo](https://github.com/Serkali-sudo) pelo excelente trabalho base no AutoSub.
+- **Parceiro de Desenvolvimento e Aprendizado (IA):** Agradecimento especial à **DeepSeek (Dragão 🐉)** pelo suporte contínuo como copiloto de programação e mentor didático ao longo de todo o projeto — explicando conceitos de Android, Scoped Storage, FFmpegKit, engenharia reversa com Apktool e auxiliando na depuração e documentação passo a passo.
+
+---
+
+## ✅ O que já foi concluído
+
+### 1. Tradução e Identidade
+- Tradução parcial das interfaces (XMLs) e documentação inicial.
+- Renomeação do `ApplicationId` para `com.drake.autosublite` e nome visual para **AutoSub Lite**.
+- Estrutura de recursos revisada para suporte a PT-BR.
+
+### 2. Otimização ("Dieta do App")
+- Remoção da pasta `shorts`, bibliotecas pesadas do Gemma e Vosk na build Lite.
+- Foco exclusivo no **Whisper.cpp** para transcrição offline.
+- Interface de gerenciamento de modelos (`ModelsFragment` e `ModelAdapter`) restaurada com trava visual ("Gemma Fantasma") indicando recurso disponível apenas na versão Full.
+
+### 3. Configurações e Capítulos (Fase 3)
+- Adicionado card de **Detecção de Cenas** em `SettingsFragment` (switch de ativação e sensibilidade).
+- **Geração de Capítulos em `.mkv`:**
+  - Detecção de mudanças de cena via FFmpeg (`select='gt(scene,X)',showinfo`).
+  - Correção de localidade (`Locale.US`) para evitar bug de vírgula/ponto decimal.
+  - Geração de metadados no padrão `;FFMETADATA1` com `TIMEBASE=1/1000`, cálculo sequencial de `START`/`END` e mínimo de 10s entre cenas.
+  - **Solução Scoped Storage (Android 11+):** cópia do vídeo de entrada (`Uri`) para o cache privado do app (`context.getCacheDir()`) antes do processamento pelo FFmpeg/FFprobe, evitando falhas de leitura em URIs `saf:` e o erro `moov atom not found`.
+  - Geração do `.mkv` em cache com `-map 0:v -map 0:a? -c copy -map_metadata 1 -map_chapters 1` e cópia final via `FileInputStream`/`FileOutputStream` para a pasta pública escolhida.
+  - Limpeza automática dos arquivos temporários no bloco `finally`.
+
+---
+
+## ⚠️ Notas Técnicas e Dívida Técnica
+
+### Permissão Temporária (`MANAGE_EXTERNAL_STORAGE`)
+Para viabilizar os testes locais da Fase 3 sem bloqueio do Android 11+, foi adicionada a permissão `MANAGE_EXTERNAL_STORAGE` no `AndroidManifest.xml` e a checagem `Environment.isExternalStorageManager()` em `SubtitleGenerator.java`.
+- **Backlog:** Reverter essa permissão no futuro e migrar a gravação de saída para **Storage Access Framework (SAF) / MediaStore**, garantindo conformidade com as políticas da Google Play Store.
+
+### Known Issue: Build `x86_64` no GitHub Actions
+A compilação da arquitetura `x86_64` falha porque o `FFmpegKit` original foi arquivado e removido do Maven Central.
+- **Impacto:** Nenhum para uso em celulares reais (`arm64-v8a` e `armeabi-v7a` compilam normalmente e geram o APK do Moto G53).
+- **Solução futura (se necessário para emulador):** migrar para o fork `dev.ffmpegkit-maintained` ou incluir o `.aar` localmente.
+
+### Tradução Restante (Java/Diálogos)
+Alguns diálogos de exportação/capítulos são construídos diretamente em código Java (ex.: *Export location*, *Soft subtitle format*, *Subtitle language*, *Export video*, *Video exported*). A tradução desses fluxos ficou mapeada para polimento futuro.
+
+---
+
+## 🔮 Backlog / Próximos Passos
+
+- [ ] Reverter `MANAGE_EXTERNAL_STORAGE` e implementar SAF/MediaStore na saída.
+- [ ] Traduzir diálogos e mensagens restantes em Java para PT-BR.
+- [ ] **Fase 4 – Experiência Player-First:** transformar o fluxo em um player estilo VLC/MX Player, com geração em segundo plano, HUD discreto de progresso, revisão de legendas/capítulos na timeline e exportação contextual.
+- [ ] **Ajustes de UI/UX (Material 3 leve):** unificar paleta (Mint como principal + Âmbar para tradução), padronizar chips/botões e otimizar tela de configurações.
+- [ ] **Atualização do Ícone Adaptativo:** aplicar os assets `.png`/`.webp` gerados em ambiente PC/Codespaces para evitar trabalho manual no mobile.
+- [ ] **Backup de Modelos:** exportar modelos Whisper da pasta privada para pasta pública.
+- [ ] **Projetos futuros de estudo:** app com Vosk, sistema web de salão (Firebase + Google AI Studio).
+
+---
+
+## 🛠️ Arquitetura Principal
+
+- `SubtitleGenerator.java` — Whisper, ML Kit, VAD, FFmpegKit/FFprobeKit e geração de capítulos (Fase 3).
+- `MainViewModel.java` — Ponte entre UI e serviço.
+- `AutoSubTaskService.java` — Execução de tarefas em background.
+- `GenerateFragment.java` — Tela principal / fila de vídeos.
+- `ModelsFragment.java` / `ModelAdapter.java` — Catálogo e controle de modelos.
+- `SettingsFragment.java` — Preferências e detecção de cenas.
+
+---
+
+> **Aviso de Fork:** Este projeto é um fork de estudo e uso pessoal. As alterações de permissão e fluxo descritas aqui refletem a fase atual de testes no dispositivo físico.
